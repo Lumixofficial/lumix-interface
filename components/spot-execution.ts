@@ -1,6 +1,6 @@
 import { getState, getStrictSendPaths, StellarSdk } from "@bluxcc/react";
 import type { SpotCandidate } from "./spot-api";
-import { spotNetwork } from "./spot-network";
+import { spotNetwork, type SpotNetworkId } from "./spot-network";
 import { inspectSorobanSpotEnvelope, sorobanSpotValidation } from "./spot-soroban";
 import { readSpotContractBalance } from "./spot-contract-token";
 import {
@@ -27,10 +27,11 @@ export function spotWalletNetwork() {
   if (!state.authState.isAuthenticated || !state.user) throw new Error("Wallet is disconnected.");
   return state.user.authMethod === "wallet" ? state.user.walletPassphrase : state.stellar?.activeNetwork;
 }
-function assertWallet(account: string, passphrase: string) {
+function assertWallet(account: string, networkId: SpotNetworkId) {
+  const { label, passphrase } = spotNetwork(networkId);
   const state = getState();
   if (!state.authState.isAuthenticated || !state.user || baseAccount(state.user.address) !== account) throw new Error("The connected account changed. Review this swap again.");
-  if (state.stellar?.activeNetwork !== passphrase || spotWalletNetwork() !== passphrase) throw new Error("Switch the wallet to Stellar Mainnet before approving this swap.");
+  if (state.stellar?.activeNetwork !== passphrase || spotWalletNetwork() !== passphrase) throw new Error(`Switch the wallet to ${label} before approving this swap.`);
 }
 function sdkAsset(asset: SpotAsset) {
   if (asset.kind === "contract") throw new Error("Contract tokens require a Soroban route.");
@@ -87,11 +88,12 @@ async function addSpotTrustline(review: SpotSwapReview, signTransaction: SpotSig
   const transaction = buildSpotTrustlineEnvelope(account, to);
   const checked = { hash: spotEnvelopeHash(transaction.toXDR(), from.network), expiresAt: Number(transaction.timeBounds!.maxTime) * 1000 };
   assertSpotQuoteLive(quote);
-  assertWallet(address!, network.passphrase);
+  assertWallet(address!, network.id);
   options.onProgress?.("trustline-wallet");
   const signedXdr = await signTransaction(transaction.toXDR(), { network: network.passphrase });
   if (typeof signedXdr !== "string" || !signedXdr) throw new Error("The wallet request was rejected or returned no signed transaction.");
-  await Promise.all([assertWallet(address!, network.passphrase), verifySpotNetwork(from.network)]);
+  await verifySpotNetwork(from.network);
+  assertWallet(address!, network.id);
   verifySignedSpotEnvelope(signedXdr, checked, Date.now(), from.network);
   verifySpotSignature(signedXdr, account, network.passphrase);
   options.onProgress?.("trustline-pending");
@@ -140,14 +142,19 @@ export async function executeSpotSwap(review: SpotSwapReview, signTransaction: S
   const address = quote.request.account;
   if (!address) throw new Error("Connect your wallet before swapping.");
   const network = spotNetwork(quote.request.from.network);
-  await Promise.all([assertWallet(address, network.passphrase), verifySpotNetwork(quote.request.from.network)]);
+  if (quote.request.to.network !== network.id) throw new Error("Choose assets on the same Stellar network.");
+  if (quote.source === "soroban" && (network.id !== "mainnet" || !quote.soroban)) {
+    throw new Error("The aggregator requires a Mainnet quote.");
+  }
+  assertWallet(address, network.id);
+  await verifySpotNetwork(network.id);
   let xdr: string;
   const rpc = new StellarSdk.rpc.Server(network.sorobanRpcUrl);
   if (quote.source === "soroban" && quote.soroban) {
     assertSpotQuoteLive(quote);
     const refreshed = await addSpotTrustline(review, signTransaction, options);
     assertSpotQuoteLive(quote);
-    assertWallet(address, network.passphrase);
+    assertWallet(address, network.id);
     options.onProgress?.("swap");
     const call = quote.soroban.txData;
     const [source, client] = await Promise.all([
@@ -180,10 +187,11 @@ export async function executeSpotSwap(review: SpotSwapReview, signTransaction: S
   const checked = quote.source === "soroban" ? inspectSorobanSpotEnvelope(xdr, quote)
     : inspectSpotEnvelope(xdr, quote, review.bps, account, parameters.reserve);
   if ("fee" in checked && typeof checked.fee === "bigint" && checked.fee > review.fee) throw new Error("The network fee changed. Review the swap again.");
-  await assertWallet(address, network.passphrase);
+  await assertWallet(address, network.id);
   const signedXdr = await signTransaction(xdr, { network: network.passphrase });
   if (typeof signedXdr !== "string" || !signedXdr) throw new Error("The wallet request was rejected or returned no signed transaction.");
-  await Promise.all([assertWallet(address, network.passphrase), verifySpotNetwork(quote.request.from.network)]);
+  await verifySpotNetwork(network.id);
+  assertWallet(address, network.id);
   verifySignedSpotEnvelope(signedXdr, checked, Date.now(), quote.request.from.network);
   verifySpotSignature(signedXdr, account, network.passphrase);
   onSigned(checked);

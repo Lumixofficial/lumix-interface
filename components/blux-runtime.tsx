@@ -4,31 +4,24 @@ import {
   BluxEvent,
   BluxProvider,
   events,
+  getState,
   networks,
   useBalances,
   useBlux,
   useNetwork,
+  useSwitchNetwork,
 } from "@bluxcc/react";
 import {
   type ComponentProps,
-  type Dispatch,
   type ReactNode,
-  type SetStateAction,
   useCallback,
   useEffect,
   useMemo,
   useState,
 } from "react";
-import type {
-  BalanceStatus,
-  WalletContextValue,
-  WalletSubmittedTransaction,
-} from "./wallet-provider";
-import { APP_ROUTES } from "./app-routes";
+import { WalletContext, type BalanceStatus, type WalletContextValue, type WalletSubmittedTransaction } from "./wallet-provider";
 import { LUMIX_PUBLIC_CONFIG } from "./runtime-config";
-import { LUMIX_STELLAR_NETWORK, walletAssetKey } from "./stellar-network";
-import { SPOT_NETWORK, SPOT_NETWORKS, SPOT_MAINNET_USDC_ISSUER } from "./spot-network";
-import { circleTestnetUsdc } from "./spot-verified-assets.json";
+import { STELLAR_NETWORKS, walletAssetKey, type StellarNetworkId } from "./stellar-network";
 import { clearSavedWallet, saveWallet } from "./wallet-session";
 
 type LumixTheme = "dark" | "light";
@@ -111,23 +104,29 @@ function useLumixTheme() {
   return theme;
 }
 
-function WalletController({ onStateChange }: { onStateChange: Dispatch<SetStateAction<WalletContextValue>> }) {
+function WalletController({ children }: { children: ReactNode }) {
   const blux = useBlux();
-  const network = useNetwork();
+  const passphrase = useNetwork();
+  const network = STELLAR_NETWORKS[passphrase === networks.testnet ? "testnet" : "mainnet"];
+  const { switchNetwork } = useSwitchNetwork();
+  const changeNetwork = useCallback((id: StellarNetworkId) => switchNetwork(networks[id]), [switchNetwork]);
   const providerReady = blux.isReady === true;
   const restoredAddress = blux.user?.address || undefined;
   const isAuthenticated = providerReady && blux.isAuthenticated && Boolean(restoredAddress);
   const address = isAuthenticated ? restoredAddress : undefined;
   const walletNetwork = isAuthenticated ? blux.user?.walletPassphrase : undefined;
-  const isTestnet = network === networks.testnet
-    && (!walletNetwork || walletNetwork === networks.testnet);
   const [isConnecting, setIsConnecting] = useState(false);
   const [connectionMessage, setConnectionMessage] = useState("");
+  useEffect(() => {
+    // Blux otherwise follows an extension wallet's network after login.
+    if (providerReady) changeNetwork("mainnet");
+  }, [changeNetwork, providerReady]);
+
   const balancesQuery = useBalances(
     {
       address,
       includeZeroBalances: true,
-      network: network || LUMIX_STELLAR_NETWORK.passphrase,
+      network: network.passphrase,
     },
     {
       enabled: isAuthenticated,
@@ -142,27 +141,6 @@ function WalletController({ onStateChange }: { onStateChange: Dispatch<SetStateA
     },
   );
   const refetchBalances = balancesQuery.refetch;
-  // The header always reports Mainnet USDC, independent of the active network.
-  const mainnetBalancesQuery = useBalances(
-    {
-      address,
-      includeZeroBalances: true,
-      network: networks.mainnet,
-    },
-    {
-      enabled: isAuthenticated,
-      gcTime: 0,
-      refetchOnMount: "always",
-      refetchOnReconnect: "always",
-      refetchOnWindowFocus: "always",
-      refetchInterval: 10_000,
-      refetchIntervalInBackground: false,
-      retry: 1,
-      staleTime: 0,
-    },
-  );
-  const refetchMainnetBalances = mainnetBalancesQuery.refetch;
-
   // BluxProvider owns session hydration. Only persist its verified user;
   // an initially unauthenticated snapshot is not a failed restore or logout.
   useEffect(() => {
@@ -211,28 +189,12 @@ function WalletController({ onStateChange }: { onStateChange: Dispatch<SetStateA
       // Only the canonical USDC trustline for this network can populate the
       // shared symbol balance. A same-symbol asset from another issuer cannot
       // be mistaken for spendable Lumix collateral.
-      const usdcIssuer = network === LUMIX_STELLAR_NETWORK.passphrase ? LUMIX_STELLAR_NETWORK.assets.USDC.issuer
-        : network === networks.mainnet ? SPOT_MAINNET_USDC_ISSUER : circleTestnetUsdc.issuer;
-      if (code !== "USDC" || issuer === usdcIssuer) {
+      if (code !== "USDC" || issuer === network.usdcIssuer) {
         result.balances[code] = spendable;
       }
       return result;
     }, { assetBalances: {}, balances: {} });
   }, [balancesQuery.data, isAuthenticated, network]);
-
-  const mainnetUsdcBalance = useMemo(() => {
-    if (!isAuthenticated || !mainnetBalancesQuery.data) return undefined;
-    const line = (mainnetBalancesQuery.data as WalletBalanceLine[]).find((balance) => balance.asset_type !== "native"
-      && balance.asset_code === "USDC" && balance.asset_issuer === SPOT_MAINNET_USDC_ISSUER);
-    return line ? spendableBalance(line) : 0;
-  }, [isAuthenticated, mainnetBalancesQuery.data]);
-  const mainnetUsdcBalanceStatus: BalanceStatus = !isAuthenticated
-    ? "idle"
-    : mainnetBalancesQuery.isPending
-      ? "loading"
-      : mainnetBalancesQuery.isError
-        ? "error"
-        : "success";
 
   const balanceStatus: BalanceStatus = !isAuthenticated
     ? "idle"
@@ -241,7 +203,7 @@ function WalletController({ onStateChange }: { onStateChange: Dispatch<SetStateA
       : balancesQuery.isError
         ? "error"
         : "success";
-  const balanceError = balanceStatus === "error" ? walletBalanceError(balancesQuery.error, network === networks.mainnet ? "Stellar Mainnet" : "Stellar Testnet") : "";
+  const balanceError = balanceStatus === "error" ? walletBalanceError(balancesQuery.error, network.label) : "";
 
   const connect = useCallback(async () => {
     if (!blux.isReady || blux.isAuthenticated || isConnecting) return;
@@ -262,19 +224,8 @@ function WalletController({ onStateChange }: { onStateChange: Dispatch<SetStateA
     clearSavedWallet();
     setConnectionMessage("");
     setIsConnecting(false);
-    onStateChange((current) => ({
-      ...current,
-      address: undefined,
-      balanceError: "",
-      balances: {},
-      balanceStatus: "idle",
-      isAuthenticated: false,
-      isConnecting: false,
-      mainnetUsdcBalance: undefined,
-      mainnetUsdcBalanceStatus: "idle",
-    }));
     blux.logout();
-  }, [blux, onStateChange]);
+  }, [blux]);
 
   const openProfile = useCallback(() => {
     if (!isAuthenticated) return;
@@ -283,12 +234,16 @@ function WalletController({ onStateChange }: { onStateChange: Dispatch<SetStateA
 
   const refreshBalances = useCallback(async () => {
     if (!isAuthenticated) return;
-    await Promise.all([refetchBalances(), refetchMainnetBalances()]);
-  }, [isAuthenticated, refetchBalances, refetchMainnetBalances]);
+    await refetchBalances();
+  }, [isAuthenticated, refetchBalances]);
 
-  const sendTransaction = useCallback(async (xdr: string): Promise<WalletSubmittedTransaction> => {
+  const sendTransaction = useCallback(async (xdr: string, id: StellarNetworkId): Promise<WalletSubmittedTransaction> => {
     if (!isAuthenticated) throw new Error("Wallet is not connected.");
-    const result = await blux.sendTransaction(xdr, { network: LUMIX_STELLAR_NETWORK.passphrase });
+    const network = networks[id];
+    if (getState().stellar?.activeNetwork !== network) {
+      throw new Error(`Switch to ${STELLAR_NETWORKS[id].label} before approving this transaction.`);
+    }
+    const result = await blux.sendTransaction(xdr, { network });
     if (!result || typeof result !== "object" || !("hash" in result) || typeof result.hash !== "string") {
       throw new Error("The wallet did not return a submitted transaction hash.");
     }
@@ -311,11 +266,9 @@ function WalletController({ onStateChange }: { onStateChange: Dispatch<SetStateA
     isAuthenticated,
     isConnecting,
     isReady: providerReady,
-    isTestnet,
-    mainnetUsdcBalance,
-    mainnetUsdcBalanceStatus,
-    network,
+    network: network.id,
     walletNetwork,
+    changeNetwork,
     clearConnectionMessage,
     connect,
     disconnect,
@@ -323,43 +276,37 @@ function WalletController({ onStateChange }: { onStateChange: Dispatch<SetStateA
     openProfile,
     refreshBalances,
     sendTransaction,
-  }), [address, balanceError, balanceStatus, balances, clearConnectionMessage, connect, connectionMessage, disconnect, getBalance, isAuthenticated, isConnecting, isTestnet, mainnetUsdcBalance, mainnetUsdcBalanceStatus, network, openProfile, providerReady, refreshBalances, sendTransaction, walletNetwork]);
+  }), [address, balanceError, balanceStatus, balances, changeNetwork, clearConnectionMessage, connect, connectionMessage, disconnect, getBalance, isAuthenticated, isConnecting, network.id, openProfile, providerReady, refreshBalances, sendTransaction, walletNetwork]);
 
-  useEffect(() => {
-    onStateChange(walletState);
-  }, [onStateChange, walletState]);
-
-  return connectionMessage ? (
-    <div className="wallet-connection-message" role="status" aria-live="polite">
-      <span>{connectionMessage}</span>
-      <button type="button" onClick={clearConnectionMessage} aria-label="Dismiss wallet connection message">Dismiss</button>
-    </div>
-  ) : null;
+  return <WalletContext.Provider value={walletState}>
+    {connectionMessage && (
+      <div className="wallet-connection-message" role="status" aria-live="polite">
+        <span>{connectionMessage}</span>
+        <button type="button" onClick={clearConnectionMessage} aria-label="Dismiss wallet connection message">Dismiss</button>
+      </div>
+    )}
+    {children}
+  </WalletContext.Provider>;
 }
 
-export function BluxRuntime({ onStateChange, children }: { onStateChange: Dispatch<SetStateAction<WalletContextValue>>; children: ReactNode }) {
+export function BluxRuntime({ children }: { children: ReactNode }) {
   const theme = useLumixTheme();
-  // This runtime only loads in the browser. Booting a Spot page directly on
-  // Mainnet avoids a first render on the app-wide network before Spot switches.
-  const [defaultNetwork] = useState(() => window.location.pathname.startsWith(APP_ROUTES.spot)
-    ? SPOT_NETWORK.passphrase
-    : LUMIX_STELLAR_NETWORK.passphrase);
   const config = useMemo<ComponentProps<typeof BluxProvider>["config"]>(() => ({
     appName: "Lumix",
     appId: LUMIX_PUBLIC_CONFIG.bluxAppId,
-    networks: [networks.testnet, networks.mainnet],
-    defaultNetwork,
+    networks: [networks.mainnet, networks.testnet],
+    defaultNetwork: networks.mainnet,
     transports: {
       [networks.mainnet]: {
-        horizon: SPOT_NETWORKS.mainnet.horizonUrl,
-        soroban: SPOT_NETWORKS.mainnet.sorobanRpcUrl,
+        horizon: STELLAR_NETWORKS.mainnet.horizonUrl,
+        soroban: STELLAR_NETWORKS.mainnet.sorobanRpcUrl,
       },
       [networks.testnet]: {
-        horizon: SPOT_NETWORKS.testnet.horizonUrl,
-        soroban: SPOT_NETWORKS.testnet.sorobanRpcUrl,
+        horizon: STELLAR_NETWORKS.testnet.horizonUrl,
+        soroban: STELLAR_NETWORKS.testnet.sorobanRpcUrl,
       },
     },
-    explorer: LUMIX_STELLAR_NETWORK.explorer,
+    explorer: "stellarexpert",
     promptOnWrongNetwork: true,
     showWalletUIs: false,
     // In 0.3.10 this flag makes the modal sticky, not the session persistent.
@@ -367,12 +314,11 @@ export function BluxRuntime({ onStateChange, children }: { onStateChange: Dispat
     isPersistent: false,
     loginMethods: ["wallet", "email", "google"],
     appearance: theme === "light" ? lightAppearance : darkAppearance,
-  }), [defaultNetwork, theme]);
+  }), [theme]);
 
   return (
     <BluxProvider config={config}>
-      <WalletController onStateChange={onStateChange} />
-      {children}
+      <WalletController>{children}</WalletController>
     </BluxProvider>
   );
 }

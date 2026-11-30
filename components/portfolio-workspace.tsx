@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { formatFinancial, formatFinancialWithAsset, formatSignedFinancial } from "./financial-format";
 import { cumulativePnl, deduplicate, optionHistory, type PnlPeriod, type PnlView, type PortfolioRecords } from "./portfolio-records";
-import { LUMIX_STELLAR_NETWORK } from "./stellar-network";
+import { STELLAR_NETWORKS } from "./stellar-network";
 import { usePortfolioRecords } from "./use-portfolio-records";
 import { useWallet } from "./wallet-provider";
 
@@ -16,7 +16,7 @@ const time = (at: number) => new Intl.DateTimeFormat("en-US", { hour: "2-digit",
 
 function TransactionLink({ hash }: { hash?: string }) {
   return hash && /^[a-f0-9]{64}$/i.test(hash)
-    ? <a href={`${LUMIX_STELLAR_NETWORK.explorerBaseUrl}/tx/${hash}`} target="_blank" rel="noreferrer" aria-label={`View transaction ${hash} on Stellar Expert (opens in a new tab)`}>View transaction</a>
+    ? <a href={`${STELLAR_NETWORKS.testnet.explorerBaseUrl}/tx/${hash}`} target="_blank" rel="noreferrer" aria-label={`View transaction ${hash} on Stellar Expert (opens in a new tab)`}>View transaction</a>
     : <span aria-label="No transaction available">—</span>;
 }
 

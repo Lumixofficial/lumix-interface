@@ -1,3 +1,5 @@
+import type { StellarNetworkId } from "./stellar-network";
+
 export const APP_ROUTES = {
   home: "/spot",
   spot: "/spot",
@@ -22,10 +24,16 @@ export const PRODUCT_NAVIGATION = Object.values(FEATURES);
 
 export const LAST_AVAILABLE_ROUTE_STORAGE_KEY = "lumix:last-available-route";
 
-export function isAvailableProductRoute(pathname: string) {
-  return PRODUCT_NAVIGATION.some((feature) => !feature.comingSoon && feature.route === pathname);
+export function isFeatureAvailable(feature: FeatureId, network: StellarNetworkId) {
+  return !FEATURES[feature].comingSoon || (feature === "options" && network === "testnet");
 }
 
-export function resolveAvailableReturnRoute(candidate: string | null | undefined) {
-  return candidate && isAvailableProductRoute(candidate) ? candidate : APP_ROUTES.home;
+export function isAvailableProductRoute(pathname: string, network: StellarNetworkId = "mainnet") {
+  return (Object.keys(FEATURES) as FeatureId[]).some(
+    (feature) => FEATURES[feature].route === pathname && isFeatureAvailable(feature, network),
+  );
+}
+
+export function resolveAvailableReturnRoute(candidate: string | null | undefined, network: StellarNetworkId = "mainnet") {
+  return candidate && isAvailableProductRoute(candidate, network) ? candidate : APP_ROUTES.home;
 }

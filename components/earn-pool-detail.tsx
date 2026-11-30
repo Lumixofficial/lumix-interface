@@ -65,7 +65,8 @@ function EarnRecentTransactions({ pool }: { pool: EarnPool }) {
 }
 
 function EarnActivityAccount({ account, yours }: { account: string; yours: boolean }) {
-  const href = earnAccountUrl(account);
+  const { network } = useWallet();
+  const href = earnAccountUrl(account, network);
   const label = <>{yours ? "You · " : ""}{account ? shortEarnAccount(account) : "—"}</>;
   return href ? <a className="earn-activity-account" href={href} title={account} target="_blank" rel="noopener noreferrer"
     aria-label={`View account ${account} on Stellar Expert (opens in a new tab)`}>{label}</a> :

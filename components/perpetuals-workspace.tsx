@@ -26,7 +26,7 @@ import {
 import { TradingViewChart } from "./trading-view-chart";
 import { useWallet } from "./wallet-provider";
 import { usePortfolioRecords } from "./use-portfolio-records";
-import { LUMIX_STELLAR_NETWORK } from "./stellar-network";
+import { STELLAR_NETWORKS, type StellarNetworkId } from "./stellar-network";
 import {
   isTestnetTransactionConfirmed,
   PaymentPreflightError,
@@ -118,7 +118,7 @@ function OrderPanel({
   onConnect: () => void;
   onConfirmed: (submission: OrderSubmission) => void;
   refreshBalances: () => Promise<void>;
-  sendTransaction: (xdr: string) => Promise<{ hash: string }>;
+  sendTransaction: (xdr: string, network: StellarNetworkId) => Promise<{ hash: string }>;
 }) {
   const [side, setSide] = useState<PerpetualSide>("long");
 
@@ -436,7 +436,7 @@ function OrderPanel({
     );
 
     try {
-      const submitted = await sendTransaction(preview.xdr);
+      const submitted = await sendTransaction(preview.xdr, "testnet");
 
       if (!mountedRef.current) {
         return;
@@ -1180,7 +1180,7 @@ export function PerpetualsWorkspace() {
 
   const networkBalance = getBalance(
     PERPETUAL_COLLATERAL,
-    LUMIX_STELLAR_NETWORK.assets.USDC.issuer,
+    STELLAR_NETWORKS.testnet.usdcIssuer,
   );
 
   const availableBalance = networkBalance;

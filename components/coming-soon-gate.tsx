@@ -1,7 +1,13 @@
+"use client";
+
 import type { ReactNode } from "react";
-import { FEATURES, type FeatureId } from "./app-routes";
+import { FEATURES, isFeatureAvailable, type FeatureId } from "./app-routes";
+import { useWallet } from "./wallet-provider";
 
 export function ComingSoonGate({ feature, children }: { feature: FeatureId; children: ReactNode }) {
+  const { network } = useWallet();
+  if (isFeatureAvailable(feature, network)) return children;
+
   const { label } = FEATURES[feature];
   const contextId = `coming-soon-${feature}-context`;
   const titleId = `coming-soon-${feature}-title`;

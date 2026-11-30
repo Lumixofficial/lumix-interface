@@ -7,7 +7,7 @@ import {
   useEffect,
   useState,
 } from "react";
-import { AppRouteTracker } from "./app-navigation";
+import type { StellarNetworkId } from "./stellar-network";
 
 export type BalanceStatus = "idle" | "loading" | "success" | "error";
 
@@ -24,18 +24,16 @@ export type WalletContextValue = {
   isAuthenticated: boolean;
   isConnecting: boolean;
   isReady: boolean;
-  isTestnet: boolean;
-  mainnetUsdcBalance?: number;
-  mainnetUsdcBalanceStatus: BalanceStatus;
-  network: string;
+  network: StellarNetworkId;
   walletNetwork?: string;
+  changeNetwork: (network: StellarNetworkId) => void;
   clearConnectionMessage: () => void;
   connect: () => Promise<void>;
   disconnect: () => void;
   getBalance: (assetCode: string, assetIssuer?: string) => number | undefined;
   openProfile: () => void;
   refreshBalances: () => Promise<void>;
-  sendTransaction: (xdr: string) => Promise<WalletSubmittedTransaction>;
+  sendTransaction: (xdr: string, network: StellarNetworkId) => Promise<WalletSubmittedTransaction>;
 };
 
 const disconnectedWallet: WalletContextValue = {
@@ -46,9 +44,8 @@ const disconnectedWallet: WalletContextValue = {
   isAuthenticated: false,
   isConnecting: false,
   isReady: false,
-  isTestnet: false,
-  mainnetUsdcBalanceStatus: "idle",
-  network: "",
+  network: "mainnet",
+  changeNetwork: () => undefined,
   clearConnectionMessage: () => undefined,
   connect: async () => undefined,
   disconnect: () => undefined,
@@ -58,10 +55,9 @@ const disconnectedWallet: WalletContextValue = {
   sendTransaction: async () => { throw new Error("Wallet is not connected."); },
 };
 
-const WalletContext = createContext<WalletContextValue>(disconnectedWallet);
+export const WalletContext = createContext<WalletContextValue>(disconnectedWallet);
 
 export function AppProviders({ children }: { children: ReactNode }) {
-  const [wallet, setWallet] = useState<WalletContextValue>(disconnectedWallet);
   const [Runtime, setRuntime] = useState<typeof import("./blux-runtime").BluxRuntime>();
 
   // The SDK imports browser-only code. Keep the app shell server-rendered,
@@ -74,12 +70,7 @@ export function AppProviders({ children }: { children: ReactNode }) {
     return () => { mounted = false; };
   }, []);
 
-  return (
-    <WalletContext.Provider value={wallet}>
-      <AppRouteTracker />
-      {Runtime ? <Runtime onStateChange={setWallet}>{children}</Runtime> : children}
-    </WalletContext.Provider>
-  );
+  return Runtime ? <Runtime>{children}</Runtime> : children;
 }
 
 export function useWallet() {

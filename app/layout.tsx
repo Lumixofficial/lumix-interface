@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Script from "next/script";
 import "@fontsource-variable/inter";
 import "./globals.css";
+import { AppRouteTracker } from "../components/app-navigation";
 import { AppProviders } from "../components/wallet-provider";
 
 export const metadata: Metadata = {
@@ -28,7 +29,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
       </head>
       <body>
         <span hidden dangerouslySetInnerHTML={{ __html: `<!--${directionContract}-->` }} />
-        <AppProviders>{children}</AppProviders>
+        <AppProviders><AppRouteTracker />{children}</AppProviders>
         <Script async src="https://www.googletagmanager.com/gtm.js?id=GTM-W7DXCBZ9" strategy="afterInteractive" />
         <Script id="google-tag-init" strategy="afterInteractive">
           {`

@@ -115,6 +115,7 @@ export async function fetchSpotApiEnabled(signal?: AbortSignal): Promise<boolean
   return value.enabled === true;
 }
 export async function fetchSpotApiQuotes(request: SpotRequest, bps: number, passphrase: string, signal?: AbortSignal) {
+  if (request.from.network !== "mainnet" || request.to.network !== "mainnet") throw new Error("The aggregator is available on Mainnet.");
   const response = await fetch("/api/spot/quotes", {
     method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store",
     signal, body: JSON.stringify(spotApiBody(request, bps)),

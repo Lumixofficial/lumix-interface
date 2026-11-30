@@ -42,6 +42,9 @@ test('back navigation accepts only currently available product routes', () => {
     assert.equal(isAvailableProductRoute(route), false);
     assert.equal(resolveAvailableReturnRoute(route), APP_ROUTES.spot);
   }
+  assert.equal(isAvailableProductRoute('/options', 'testnet'), true);
+  assert.equal(resolveAvailableReturnRoute('/options', 'testnet'), APP_ROUTES.options);
+  assert.equal(resolveAvailableReturnRoute('/portfolio', 'testnet'), APP_ROUTES.spot);
   assert.equal(resolveAvailableReturnRoute('/missing'), APP_ROUTES.spot);
   assert.equal(resolveAvailableReturnRoute('https://example.com'), APP_ROUTES.spot);
   assert.equal(resolveAvailableReturnRoute(null), APP_ROUTES.spot);

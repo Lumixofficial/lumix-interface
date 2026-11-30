@@ -1,11 +1,10 @@
 "use client";
 
-import { Asset, useAssets, useBlux, useNetwork, useStrictSendPaths, switchNetwork } from "@bluxcc/react";
+import { Asset, useAssets, useBlux, useNetwork, useStrictSendPaths } from "@bluxcc/react";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { SPOT_NETWORK, SPOT_NETWORK_ID } from "./spot-network";
-import { LUMIX_STELLAR_NETWORK } from "./stellar-network";
+import { spotNetwork, type SpotNetworkId } from "./spot-network";
 import { fetchSpotApiEnabled, fetchSpotApiQuotes, spotApiRefreshMs, spotCandidateMinimum, spotCandidates, spotQuoteProtocols, spotQuotesResolving } from "./spot-api";
 import { SpotAccordion, SpotQuoteOptions, SpotRouteDetails } from "./spot-quote-options";
 import { sorobanSpotValidation, SOROBAN_SPOT_FEE_CAP } from "./spot-soroban";
@@ -20,7 +19,7 @@ import { useAccessibleOverlay } from "./use-accessible-overlay";
 import { useHydrated } from "./use-hydrated";
 import { useWallet } from "./wallet-provider";
 import {
-  SPOT_CURATED_ASSETS, SPOT_QUOTE_REFRESH_MS, BLUX_SWAP_FEE_PER_OPERATION,
+  SPOT_CURATED_ASSETS, SPOT_TESTNET_CURATED_ASSETS, SPOT_QUOTE_REFRESH_MS, BLUX_SWAP_FEE_PER_OPERATION,
   availableAsset, balanceLine, baseAccount, formatSpotAmount, formatSpotQuoteAmount, formatSpotFee,
   mergeSpotAssets, parseSlippage, parseSpotAssetAmount, quotesFromPaths,
   SpotHttpError, spotAsset, spotAssetDecimals, spotAssetReference, spotContractId, spotDecimal, spotError, spotLedgerParameters, spotRate, spotRead,
@@ -32,14 +31,14 @@ import {
 const swapKey = ["lumix", "spot", "swap"];
 // Retain the submitted identity and attribution for confirmation recovery after
 // navigation or a lost HTTP response. Mutation progress belongs to React Query.
-const pendingKey = ["lumix", "spot", "submitted"];
+const submittedKey = (network: SpotNetworkId) => ["lumix", "spot", "submitted", network];
 type PendingSwap = { hash: string; account: string; expiresAt: number; asset: SpotAsset; source?: "native" | "soroban"; attribution?: RecordSwapPayload; reported?: boolean };
-const transactionKey = (hash?: string) => ["lumix", "spot", "transaction", hash];
+const transactionKey = (network: SpotNetworkId, hash?: string) => ["lumix", "spot", "transaction", network, hash];
 
 type TransactionRecord = { hash: string; successful: boolean; fee_charged: string; ledger: number; received?: string };
-async function readTransaction(hash: string): Promise<TransactionRecord | null> {
+async function readTransaction(networkId: SpotNetworkId, hash: string): Promise<TransactionRecord | null> {
   try {
-    const tx = await spotRead<TransactionRecord>(`/transactions/${hash}`, undefined, SPOT_NETWORK_ID);
+    const tx = await spotRead<TransactionRecord>(`/transactions/${hash}`, undefined, networkId);
     if (tx.hash !== hash || typeof tx.successful !== "boolean" || !Number.isInteger(tx.ledger) || !/^\d+$/.test(tx.fee_charged)) throw new Error("Stellar returned an invalid transaction confirmation.");
     return tx;
   } catch (error) {
@@ -53,22 +52,20 @@ const native = Asset.native();
 function sdkAsset(asset?: SpotAsset) { return asset?.kind === "classic" ? new Asset(asset.code, asset.issuer!) : native; }
 
 export function SpotWorkspace() {
-  // Switch before paint so the ticket never renders against the app-wide
-  // network, and restore that network for the other products on exit.
-  useLayoutEffect(() => {
-    switchNetwork(SPOT_NETWORK.passphrase);
-    return () => { switchNetwork(LUMIX_STELLAR_NETWORK.passphrase); };
-  }, []);
-  return <SpotTrading />;
+  const { network } = useWallet();
+  return <SpotTrading key={network} networkId={network} />;
 }
 
-function SpotTrading() {
+function SpotTrading({ networkId }: { networkId: SpotNetworkId }) {
   const wallet = useWallet();
   const blux = useBlux();
-  const network = useNetwork();
+  const passphrase = useNetwork();
+  const network = spotNetwork(networkId);
+  const supportsAggregator = networkId === "mainnet";
+  const curated = supportsAggregator ? SPOT_CURATED_ASSETS : SPOT_TESTNET_CURATED_ASSETS;
   const hydrated = useHydrated();
-  const [pay, setPay] = useState(SPOT_CURATED_ASSETS[0]);
-  const [receive, setReceive] = useState(SPOT_CURATED_ASSETS[1]);
+  const [pay, setPay] = useState(curated[0]);
+  const [receive, setReceive] = useState(curated[1]);
   const [imported, setImported] = useState<SpotAsset[]>([]);
   const nativePair = pay.kind !== "contract" && receive.kind !== "contract";
   const [amount, setAmount] = useState(""); const [slippageInput, setSlippageInput] = useState("0.3");
@@ -82,16 +79,17 @@ function SpotTrading() {
   const dialogRef = useRef<HTMLElement>(null); const titleRef = useRef<HTMLHeadingElement>(null);
   const queryClient = useQueryClient();
   const busy = useIsMutating({ mutationKey: swapKey }) > 0;
+  const pendingKey = useMemo(() => submittedKey(networkId), [networkId]);
   const submittedQuery = useQuery<PendingSwap | null>({ queryKey: pendingKey, queryFn: async () => null, initialData: null, enabled: false, gcTime: Infinity });
-  const submitted = submittedQuery.data?.asset.network === SPOT_NETWORK_ID ? submittedQuery.data : null;
+  const submitted = submittedQuery.data;
   const transaction = useQuery({
-    queryKey: transactionKey(submitted?.hash), queryFn: () => readTransaction(submitted!.hash),
+    queryKey: transactionKey(networkId, submitted?.hash), queryFn: () => readTransaction(networkId, submitted!.hash),
     enabled: Boolean(submitted) && !busy, retry: false, staleTime: Infinity, gcTime: Infinity, refetchOnWindowFocus: false,
   });
   const uncertain = Boolean(submitted && !busy && !transaction.data);
   const activity = useQuery({
-    queryKey: ["lumix", "spot", "swap-activity", submitted?.hash],
-    queryFn: () => spotRead<{ _embedded: { records: { type: string; amount?: string }[] } }>(`/transactions/${submitted!.hash}/operations`, undefined, SPOT_NETWORK_ID),
+    queryKey: ["lumix", "spot", "swap-activity", networkId, submitted?.hash],
+    queryFn: () => spotRead<{ _embedded: { records: { type: string; amount?: string }[] } }>(`/transactions/${submitted!.hash}/operations`, undefined, networkId),
     enabled: transaction.data?.successful === true, retry: false, staleTime: Infinity,
   });
   const receipt: SpotReceipt | undefined = transaction.data?.successful ? {
@@ -115,22 +113,22 @@ function SpotTrading() {
   // Only typing is debounced; the initial pair and asset changes can load now.
   const request = amount === debouncedAmount ? currentRequest : null;
   const walletNetworkQuery = useQuery({
-    queryKey: ["lumix", "spot", "wallet-network", address, blux.user?.authValue, blux.user?.walletPassphrase], queryFn: spotWalletNetwork,
+    queryKey: ["lumix", "spot", "wallet-network", address, blux.user?.authValue, blux.user?.walletPassphrase, networkId], queryFn: spotWalletNetwork,
     enabled: connected, staleTime: 0, retry: false, refetchInterval: connected ? 3000 : false,
     refetchOnWindowFocus: "always", refetchOnReconnect: "always",
   });
-  const walletOnNetwork = !connected || (walletNetworkQuery.isSuccess && walletNetworkQuery.data === SPOT_NETWORK.passphrase && !walletNetworkQuery.isError);
+  const walletOnNetwork = !connected || (walletNetworkQuery.isSuccess && walletNetworkQuery.data === network.passphrase && !walletNetworkQuery.isError);
   const networkQuery = useQuery({
-    queryKey: ["lumix", "spot", "parameters", SPOT_NETWORK_ID], queryFn: () => spotLedgerParameters(SPOT_NETWORK_ID),
+    queryKey: ["lumix", "spot", "parameters", networkId], queryFn: () => spotLedgerParameters(networkId),
     enabled: blux.isReady, staleTime: 30_000, refetchInterval: 30_000, retry: 1,
   });
-  const validNetwork = blux.isReady && network === SPOT_NETWORK.passphrase && walletOnNetwork && networkQuery.isSuccess && !networkQuery.isError;
-  const canReadNetwork = blux.isReady && network === SPOT_NETWORK.passphrase;
+  const validNetwork = blux.isReady && passphrase === network.passphrase && walletOnNetwork && networkQuery.isSuccess && !networkQuery.isError;
+  const canReadNetwork = blux.isReady && passphrase === network.passphrase;
   // Preserve 404 versus transport failure and read the account's reserves.
   const accountQuery = useQuery({
-    queryKey: ["lumix", "spot", "account", SPOT_NETWORK.passphrase, address],
+    queryKey: ["lumix", "spot", "account", network.passphrase, address],
     queryFn: async () => {
-      try { return await spotRead<SpotAccount>(`/accounts/${address}`, undefined, SPOT_NETWORK_ID); }
+      try { return await spotRead<SpotAccount>(`/accounts/${address}`, undefined, networkId); }
       catch (error) { if (error instanceof SpotHttpError && error.status === 404) return null; throw error; }
     },
     enabled: canReadNetwork && Boolean(address), staleTime: 10_000, retry: 1,
@@ -138,14 +136,14 @@ function SpotTrading() {
     refetchIntervalInBackground: false,
   });
   const payContractBalance = useQuery({
-    queryKey: ["lumix", "spot", "contract-balance", SPOT_NETWORK_ID, pay.kind === "contract" ? pay.address : null, address],
+    queryKey: ["lumix", "spot", "contract-balance", networkId, pay.kind === "contract" ? pay.address : null, address],
     queryFn: ({ signal }) => readSpotContractBalance(pay, address!, signal),
     enabled: canReadNetwork && Boolean(address) && pay.kind === "contract", staleTime: 10_000, retry: false,
     refetchOnWindowFocus: "always", refetchOnReconnect: "always",
     refetchInterval: address && pay.kind === "contract" ? 10_000 : false, refetchIntervalInBackground: false,
   });
   const receiveContractBalance = useQuery({
-    queryKey: ["lumix", "spot", "contract-balance", SPOT_NETWORK_ID, receive.kind === "contract" ? receive.address : null, address],
+    queryKey: ["lumix", "spot", "contract-balance", networkId, receive.kind === "contract" ? receive.address : null, address],
     queryFn: ({ signal }) => readSpotContractBalance(receive, address!, signal),
     enabled: canReadNetwork && Boolean(address) && receive.kind === "contract", staleTime: 10_000, retry: false,
     refetchOnWindowFocus: "always", refetchOnReconnect: "always",
@@ -163,21 +161,21 @@ function SpotTrading() {
   }, [accountQuery.data, nativeBalanceReturned, pay, payContractBalance.isSuccess, payContractBalance.data, receive, receiveContractBalance.isSuccess, receiveContractBalance.data]);
   const held = useMemo(() => account?.balances.flatMap(line => {
     try {
-      if (line.asset_type === "native") return [spotAsset("XLM", undefined, SPOT_NETWORK_ID)];
-      return line.asset_type === "credit_alphanum4" || line.asset_type === "credit_alphanum12" ? [spotAsset(line.asset_code!, line.asset_issuer, SPOT_NETWORK_ID)] : [];
+      if (line.asset_type === "native") return [spotAsset("XLM", undefined, networkId)];
+      return line.asset_type === "credit_alphanum4" || line.asset_type === "credit_alphanum12" ? [spotAsset(line.asset_code!, line.asset_issuer, networkId)] : [];
     } catch { return []; }
-  }) ?? [], [account]);
+  }) ?? [], [account, networkId]);
   const from = useMemo(() => sdkAsset(request?.from), [request?.from]);
   const to = useMemo(() => sdkAsset(request?.to), [request?.to]);
   const candidates = useMemo(() => [to], [to]);
   let validRequest = false;
   try { validRequest = Boolean(request && parseSpotAssetAmount(request.amount, request.from) > BigInt("0") && request.from.id !== request.to.id); } catch { /* UI reports precision errors. */ }
-  const paths = useStrictSendPaths([from, request?.amount ?? "1", candidates], { network: SPOT_NETWORK.passphrase }, {
+  const paths = useStrictSendPaths([from, request?.amount ?? "1", candidates], { network: network.passphrase }, {
     enabled: canReadNetwork && validRequest && nativePair && !busy && !uncertain, retry: false, staleTime: SPOT_QUOTE_REFRESH_MS,
     refetchInterval: SPOT_QUOTE_REFRESH_MS, refetchIntervalInBackground: false,
     refetchOnWindowFocus: true, refetchOnReconnect: true,
   });
-  const metadata = useAssets({ forCode: request?.to.code, forIssuer: request?.to.issuer, network: SPOT_NETWORK.passphrase, limit: 1 }, {
+  const metadata = useAssets({ forCode: request?.to.code, forIssuer: request?.to.issuer, network: network.passphrase, limit: 1 }, {
     enabled: canReadNetwork && request?.to.kind === "classic", retry: 1, staleTime: 30_000,
   });
   const refetchPaths = paths.refetch;
@@ -198,12 +196,13 @@ function SpotTrading() {
   }, [uncertain, nativePair, currentRequest, validNetwork, validRequest, request, paths.data, paths.isError, metadata.data]);
   const apiConfig = useQuery({
     queryKey: ["lumix", "spot", "api-config"], queryFn: ({ signal }) => fetchSpotApiEnabled(signal),
-    retry: false, staleTime: SPOT_QUOTE_REFRESH_MS,
+    enabled: supportsAggregator, retry: false, staleTime: SPOT_QUOTE_REFRESH_MS,
   });
-  const apiEnabled = apiConfig.data === true && !apiConfig.isError;
+  const apiEnabled = supportsAggregator && apiConfig.data === true && !apiConfig.isError;
+  const apiConfigPending = supportsAggregator && apiConfig.isPending;
   const apiQuotes = useQuery({
     queryKey: ["lumix", "spot", "soroban-quotes", request ? spotRequestKey(request) : null, bps],
-    queryFn: ({ signal }) => fetchSpotApiQuotes(request!, bps!, SPOT_NETWORK.passphrase, signal),
+    queryFn: ({ signal }) => fetchSpotApiQuotes(request!, bps!, network.passphrase, signal),
     enabled: apiEnabled && validNetwork && validRequest && (!connected || Boolean(address)) && Boolean(bps) && !busy && !uncertain,
     retry: false, staleTime: SPOT_QUOTE_REFRESH_MS,
     refetchInterval: query => query.state.status === "error" ? SPOT_QUOTE_REFRESH_MS : spotApiRefreshMs(query.state.data),
@@ -222,13 +221,11 @@ function SpotTrading() {
       { ...currentRequest, to: { ...currentRequest.to, authRequired: metadata.data?.response.records[0]?.flags.auth_required } }, bps ?? 30, now) : [];
   const quote = selection?.key === selectionKey ? quotes.find(item => item.id === selection.id) : quotes[0];
   const routesResolving = Boolean(validNetwork && currentRequest) && spotQuotesResolving({
-    debouncing: !request, native: nativePair ? paths : undefined, configPending: apiConfig.isPending, api: apiEnabled ? apiQuotes : undefined,
+    debouncing: !request, native: nativePair ? paths : undefined, configPending: apiConfigPending, api: apiEnabled ? apiQuotes : undefined,
   });
   const shownQuotes = routesResolving ? [] : quotes;
   const shownQuote = routesResolving ? undefined : quote;
-  // Spot moves Blux to Mainnet itself, so a different app network is a switch
-  // in progress. A different wallet session network is "wrong".
-  const networkSettled = hydrated && blux.isReady && network === SPOT_NETWORK.passphrase;
+  const networkSettled = hydrated && blux.isReady && passphrase === network.passphrase;
   const networkStatus = !networkSettled || (connected && walletNetworkQuery.isPending) ? "checking"
     : walletNetworkQuery.isSuccess && !walletOnNetwork ? "wrong"
     : networkQuery.isError || walletNetworkQuery.isError ? "error" : networkQuery.isSuccess ? "ready" : "checking";
@@ -236,16 +233,16 @@ function SpotTrading() {
   const accountStatus = !connected ? "disconnected" : !address ? "error" : accountQuery.isError
     || (accountQuery.data && !nativeBalanceReturned) ? "error"
     : accountQuery.data === null ? "unfunded" : !account ? "loading" : "ready";
-  const accountError = accountQuery.error ? spotError(accountQuery.error) : `Refresh your ${SPOT_NETWORK.name} balance and try again.`;
+  const accountError = accountQuery.error ? spotError(accountQuery.error) : `Refresh your ${network.name} balance and try again.`;
   const quoteStatus = !validNetwork || !currentRequest ? "idle" : routesResolving ? "loading" : quote ? "ready"
-    : !request || nativePair && !paths.data && paths.isFetching || apiConfig.isPending || apiEnabled && apiQuotes.isFetching ? "loading"
+    : !request || nativePair && !paths.data && paths.isFetching || apiConfigPending || apiEnabled && apiQuotes.isFetching ? "loading"
     : quotes.length ? "choose" : nativePair && (paths.isError || quoteResult.error) || !nativePair && (apiConfig.isError || apiQuotes.isError) ? "error" : "no-route";
   const quoteError = !nativePair ? spotError(apiConfig.error ?? apiQuotes.error)
     : paths.error || quoteResult.error ? spotError(paths.error ?? quoteResult.error) : "The native quote request failed. Change the amount or try again shortly.";
   const quoteLoading = Boolean(currentRequest && !shownQuote && (networkStatus === "checking" || (networkStatus === "ready" && ["idle", "loading"].includes(quoteStatus))));
-  const quoteUpdating = Boolean(quote && (apiConfig.isPending || apiEnabled && apiQuotes.isFetching
+  const quoteUpdating = Boolean(quote && (apiConfigPending || apiEnabled && apiQuotes.isFetching
     || (quote.source === "native" ? paths.isFetching || paths.isStale : apiQuotes.isStale)));
-  const assets = useMemo(() => mergeSpotAssets(SPOT_CURATED_ASSETS, held, imported), [held, imported]);
+  const assets = useMemo(() => mergeSpotAssets(curated, held, imported), [curated, held, imported]);
   const refetchAccount = accountQuery.refetch;
   const refreshSharedBalances = wallet.refreshBalances;
   const refetchNetwork = networkQuery.refetch;
@@ -262,7 +259,7 @@ function SpotTrading() {
     const balances = refreshBalances();
     const [parameters, currentNetwork] = await Promise.all([refetchNetwork(), address ? refetchWalletNetwork() : undefined]);
     await balances;
-    if (!parameters.isSuccess || network !== SPOT_NETWORK.passphrase || (currentNetwork && (!currentNetwork.isSuccess || currentNetwork.data !== SPOT_NETWORK.passphrase))) return;
+    if (!parameters.isSuccess || passphrase !== network.passphrase || (currentNetwork && (!currentNetwork.isSuccess || currentNetwork.data !== network.passphrase))) return;
     await Promise.allSettled([
       ...(validRequest && nativePair ? [refetchPaths({ cancelRefetch: false })] : []),
       ...(apiEnabled && validRequest && bps ? [refetchApiQuotes({ cancelRefetch: false })] : []),
@@ -273,7 +270,7 @@ function SpotTrading() {
     if (!intent?.attribution || intent.hash !== hash || intent.reported) return;
     queryClient.setQueryData<PendingSwap>(pendingKey, { ...intent, reported: true });
     void recordSpotSwap(intent.attribution);
-  }, [queryClient]);
+  }, [pendingKey, queryClient]);
   useEffect(() => {
     // A lost submission response can still be confirmed by Horizon later.
     if (submitted && transaction.data?.successful && transaction.data.hash === submitted.hash) reportSubmittedSwap(submitted.hash);
@@ -284,7 +281,7 @@ function SpotTrading() {
   }, reportSubmittedSwap, {
     onProgress: setExecutionProgress,
     onTrustlineConfirmed: async updated => {
-      queryClient.setQueryData(["lumix", "spot", "account", SPOT_NETWORK.passphrase, review.quote.request.account], updated);
+      queryClient.setQueryData(["lumix", "spot", "account", network.passphrase, review.quote.request.account], updated);
       await refreshBalances();
     },
   });
@@ -297,9 +294,9 @@ function SpotTrading() {
       if (!intent || result.hash !== intent.hash) throw new Error("The submitted transaction did not match the reviewed swap.");
       const raw = result.raw as Partial<TransactionRecord>;
       const tx = raw.hash === result.hash && raw.successful === true && Number.isInteger(raw.ledger) && /^\d+$/.test(raw.fee_charged ?? "")
-        ? raw as TransactionRecord : await readTransaction(result.hash);
+        ? raw as TransactionRecord : await readTransaction(networkId, result.hash);
       if (!tx?.successful) throw new Error("Stellar has not returned a successful confirmation yet.");
-      queryClient.setQueryData(transactionKey(result.hash), tx);
+      queryClient.setQueryData(transactionKey(networkId, result.hash), tx);
       await refresh();
     },
     onError: async error => {
@@ -309,7 +306,7 @@ function SpotTrading() {
       // A lost submit response is not a failed or successful swap. Keep its
       // checked hash until Horizon confirms it, or the ledger proves expiry.
       try {
-        const tx = await queryClient.fetchQuery({ queryKey: transactionKey(intent.hash), queryFn: () => readTransaction(intent.hash), staleTime: 0 });
+        const tx = await queryClient.fetchQuery({ queryKey: transactionKey(networkId, intent.hash), queryFn: () => readTransaction(networkId, intent.hash), staleTime: 0 });
         if (tx?.successful) await refresh();
       } catch { /* The confirmation query and Check status remain available. */ }
     },
@@ -321,18 +318,18 @@ function SpotTrading() {
     onSuccess: async result => {
       const intent = queryClient.getQueryData<PendingSwap>(pendingKey);
       if (!intent || intent.hash !== result.hash) throw new Error("The submitted transaction does not match the reviewed aggregator call.");
-      const tx = await readTransaction(result.hash);
+      const tx = await readTransaction(networkId, result.hash);
       if (!tx?.successful) throw new Error("Stellar has not returned a successful confirmation yet. Check status.");
       let received: string | undefined;
       try { const value = await result.returnValue(); if (value?.amount_out !== undefined) received = spotDecimal(BigInt(value.amount_out), spotAssetDecimals(intent.asset)); } catch { /* Confirmation remains authoritative if decoding is unavailable. */ }
-      queryClient.setQueryData(transactionKey(result.hash), { ...tx, received });
+      queryClient.setQueryData(transactionKey(networkId, result.hash), { ...tx, received });
       await refresh();
     },
     onError: async error => {
       const intent = queryClient.getQueryData<PendingSwap>(pendingKey);
       if (!intent || walletRejected(error)) { queryClient.setQueryData(pendingKey, null); await refreshBalances(); return; }
       try {
-        const tx = await queryClient.fetchQuery({ queryKey: transactionKey(intent.hash), queryFn: () => readTransaction(intent.hash), staleTime: 0 });
+        const tx = await queryClient.fetchQuery({ queryKey: transactionKey(networkId, intent.hash), queryFn: () => readTransaction(networkId, intent.hash), staleTime: 0 });
         if (tx?.successful) await refresh();
       } catch { /* Preserve the hash until confirmation or proven expiry. */ }
     },
@@ -367,11 +364,11 @@ function SpotTrading() {
   const progressTitle = addingTrustline ? `Adding ${review?.quote.request.to.code} trustline…` : undefined;
   const message = busy ? addingTrustline
     ? executionProgress === "trustline-wallet" ? "Step 1 of 2: approve the trustline in your wallet. The swap follows after confirmation."
-      : `Step 1 of 2: waiting for the trustline to confirm on ${SPOT_NETWORK.name}. No swap has been submitted.`
-    : submitted ? `Signed. Waiting for ${SPOT_NETWORK.label} confirmation.` : review?.trustline ? "Step 2 of 2: approve the swap in your wallet." : "Review and approve the transaction in your wallet."
+      : `Step 1 of 2: waiting for the trustline to confirm on ${network.name}. No swap has been submitted.`
+    : submitted ? `Signed. Waiting for ${network.label} confirmation.` : review?.trustline ? "Step 2 of 2: approve the swap in your wallet." : "Review and approve the transaction in your wallet."
     : uncertain ? "Confirmation is unavailable. Check the transaction status before starting another swap."
     : stage === "cancelled" ? "Wallet approval cancelled. No swap was submitted."
-    : transaction.data?.successful === false ? `The transaction was included on ${SPOT_NETWORK.name} but the swap failed.`
+    : transaction.data?.successful === false ? `The transaction was included on ${network.name} but the swap failed.`
     : executionError ? spotError(executionError) : "The transaction expired without confirmation. Review the swap again.";
   const close = useCallback(() => { if (!busy) setDialog("closed"); }, [busy]);
   useAccessibleOverlay(dialog !== "closed", close, dialogRef);
@@ -401,9 +398,9 @@ function SpotTrading() {
   const assetDetailsReady = receive.kind !== "classic" || metadata.isSuccess;
   const ready = Boolean(quote && quoteStatus === "ready" && !quoteUpdating && assetDetailsReady && !validation && !amountError && !inputError && bps && accountStatus === "ready" && networkStatus === "ready");
   let status: { title: string; body: string; warning?: boolean } | undefined;
-  if (networkStatus === "wrong") status = { title: "Wrong wallet network", body: "Switch your wallet to Stellar Mainnet before swapping.", warning: true };
-  else if (networkStatus === "error") status = { title: `${SPOT_NETWORK.name} connection unavailable`, body: networkError ?? "Check the Stellar connection and retry." };
-  else if (accountStatus === "unfunded") status = { title: `Unfunded ${SPOT_NETWORK.name} account`, body: `Fund your account on ${SPOT_NETWORK.name} before swapping.`, warning: true };
+  if (networkStatus === "wrong") status = { title: "Wrong wallet network", body: `Switch your wallet to ${network.label} before swapping.`, warning: true };
+  else if (networkStatus === "error") status = { title: `${network.name} connection unavailable`, body: networkError ?? "Check the Stellar connection and retry." };
+  else if (accountStatus === "unfunded") status = { title: `Unfunded ${network.name} account`, body: `Fund your account on ${network.name} before swapping.`, warning: true };
   else if (accountStatus === "error" && wallet.isAuthenticated) status = { title: "Balance unavailable", body: accountError ?? "The account balance could not be verified." };
   else if (amountError || inputError) status = { title: "Check the amount", body: inputError || amountError };
   else if (!bps) status = { title: "Check slippage", body: "Choose slippage between 0.01% and 5%, with up to two decimal places." };
@@ -413,10 +410,10 @@ function SpotTrading() {
   else if (quoteStatus === "no-route") status = { title: "No route available for this amount", body: "Try a smaller amount or choose another asset.", warning: true };
   else if (quoteStatus === "error") status = { title: "Quote unavailable", body: quoteError ?? "The native quote request failed. Try again." };
   const primaryLabel = uncertain ? "Check transaction status" : quoteStatus === "choose" ? "Choose a quote" : busy ? "Swap in progress…" : !units ? "Enter an amount" : validation ? "Check balance and reserves"
-    : accountStatus === "unfunded" ? `Fund ${SPOT_NETWORK.name} account` : networkStatus === "wrong" ? `Switch wallet to ${SPOT_NETWORK.name}` : networkStatus === "error" ? `${SPOT_NETWORK.name} unavailable` : ["error", "no-route"].includes(quoteStatus) || ready ? "Review swap" : "Finding a route…";
+    : accountStatus === "unfunded" ? `Fund ${network.name} account` : networkStatus === "wrong" ? `Switch wallet to ${network.name}` : networkStatus === "error" ? `${network.name} unavailable` : ["error", "no-route"].includes(quoteStatus) || ready ? "Review swap" : "Finding a route…";
   const feeCap = usingSoroban ? SOROBAN_SPOT_FEE_CAP : requirements?.fee ?? BLUX_SWAP_FEE_PER_OPERATION * BigInt(receive.kind === "classic" ? 2 : 1);
   const balanceLabel = (value: bigint | undefined, asset: SpotAsset, loading: boolean) => accountStatus === "loading" || loading ? <SpotValueSkeleton>10,000.00</SpotValueSkeleton> : value === undefined ? "Unavailable" : formatSpotAmount(value, spotAssetDecimals(asset));
-  const explorer = submitted?.hash ? spotTransactionUrl(submitted.hash, SPOT_NETWORK_ID) : undefined;
+  const explorer = submitted?.hash ? spotTransactionUrl(submitted.hash, networkId) : undefined;
   return <>
     <div className="spot-workspace"><section className="trade-panel swap-ticket" aria-labelledby="swap-title" data-details-expanded={feesExpanded}>
       <div className="trade-panel-header swap-ticket-head"><div><h2 className="trade-panel-title" id="swap-title">Swap assets</h2><p className="trade-panel-subtitle">Choose the assets you want to exchange.</p></div>
@@ -458,7 +455,7 @@ function SpotTrading() {
       </section>}
       {status && <div className={`spot-status spot-status--${status.warning ? "warning" : "error"}`} role={status.warning ? "status" : "alert"} id={amountError || inputError ? "spot-amount-error" : undefined}><strong>{status.title}</strong><p>{status.body}</p></div>}
       </div>}
-      {uncertain && <div className="trade-alert trade-alert--warning" role="status"><div><strong>Awaiting verified confirmation</strong><p>{message}</p>{explorer && <a href={explorer} target="_blank" rel="noopener noreferrer">View {SPOT_NETWORK.name} transaction</a>}</div></div>}
+      {uncertain && <div className="trade-alert trade-alert--warning" role="status"><div><strong>Awaiting verified confirmation</strong><p>{message}</p>{explorer && <a href={explorer} target="_blank" rel="noopener noreferrer">View {network.name} transaction</a>}</div></div>}
       <div className="spot-transaction-info">
       <div className="fee-disclosure"><button className="fee-summary-toggle" type="button" aria-expanded={feesExpanded} aria-controls="spot-transaction-details" onClick={() => setFeesExpanded(value => !value)}><span>Transaction details</span><Icon name="chevron-down" size={17} className={feesExpanded ? "is-rotated" : ""} /></button>
         <SpotAccordion open={feesExpanded} id="spot-transaction-details"><dl className="trade-breakdown fee-detail-rows">
@@ -477,7 +474,7 @@ function SpotTrading() {
     </section></div>
     {dialog !== "closed" && (review || submitted) && createPortal(<div className="trade-scrim review-scrim" data-spot-review onMouseDown={event => { if (event.target === event.currentTarget) close(); }}>
       <section ref={dialogRef} className={`trade-modal review-modal review-modal--${stage}`} role="dialog" aria-modal="true" aria-labelledby="spot-review-title">
-        <div className="review-modal-head"><div><h2 id="spot-review-title" tabIndex={-1} ref={titleRef}>{stage === "review" ? "Confirm swap" : progressTitle ?? (stage === "wallet" ? "Approve in wallet" : stage === "pending" ? `Confirming on ${SPOT_NETWORK.name}` : stage === "confirmed" ? "Swap complete" : stage === "cancelled" ? "Swap cancelled" : stage === "unconfirmed" ? "Confirmation unavailable" : "Swap not completed")}</h2><p>{stage === "review" ? "Review your swap before continuing." : stage === "confirmed" ? `Confirmed on ${SPOT_NETWORK.label}.` : busy ? addingTrustline ? "The trustline must confirm before the swap can begin." : submitted ? `Waiting for ${SPOT_NETWORK.label} confirmation.` : "Waiting for your required wallet approval." : message}</p></div>{!busy && <button className="trade-icon-button" type="button" onClick={close} aria-label="Close swap dialog"><Icon name="close" size={17} /></button>}</div>
+        <div className="review-modal-head"><div><h2 id="spot-review-title" tabIndex={-1} ref={titleRef}>{stage === "review" ? "Confirm swap" : progressTitle ?? (stage === "wallet" ? "Approve in wallet" : stage === "pending" ? `Confirming on ${network.name}` : stage === "confirmed" ? "Swap complete" : stage === "cancelled" ? "Swap cancelled" : stage === "unconfirmed" ? "Confirmation unavailable" : "Swap not completed")}</h2><p>{stage === "review" ? "Review your swap before continuing." : stage === "confirmed" ? `Confirmed on ${network.label}.` : busy ? addingTrustline ? "The trustline must confirm before the swap can begin." : submitted ? `Waiting for ${network.label} confirmation.` : "Waiting for your required wallet approval." : message}</p></div>{!busy && <button className="trade-icon-button" type="button" onClick={close} aria-label="Close swap dialog"><Icon name="close" size={17} /></button>}</div>
         {stage === "review" && review && <><div className="spot-review-pair">
           {[review.quote.request.from, review.quote.request.to].map((asset, index) => <Fragment key={asset.id}>
             {index === 1 && <span className="spot-review-direction" aria-hidden="true"><Icon name="arrow-down" size={18} /></span>}
@@ -489,7 +486,7 @@ function SpotTrading() {
             </div>
           </Fragment>)}
         </div>
-          <dl className="trade-breakdown review-breakdown"><div className="trade-breakdown-row"><dt>Route</dt><dd>{spotQuoteProtocols(review.quote)}</dd></div><div className="trade-breakdown-row"><dt>Minimum received</dt><dd>{formatSpotQuoteAmount(spotCandidateMinimum(review.quote, review.bps), 2, spotAssetDecimals(review.quote.request.to))} {review.quote.request.to.code}</dd></div><div className="trade-breakdown-row"><dt>Slippage</dt><dd>{review.bps / 100}%</dd></div><div className="trade-breakdown-row"><dt>Network fee limit</dt><dd>Up to {formatSpotFee(review.fee + (review.trustline?.fee ?? BigInt(0)))} XLM</dd></div>{review.trustline && <div className="trade-breakdown-row"><dt>Additional trustline reserve</dt><dd>0.50 XLM</dd></div>}<div className="trade-breakdown-row trade-breakdown-row--total"><dt>Network</dt><dd>{SPOT_NETWORK.label}</dd></div></dl>
+          <dl className="trade-breakdown review-breakdown"><div className="trade-breakdown-row"><dt>Route</dt><dd>{spotQuoteProtocols(review.quote)}</dd></div><div className="trade-breakdown-row"><dt>Minimum received</dt><dd>{formatSpotQuoteAmount(spotCandidateMinimum(review.quote, review.bps), 2, spotAssetDecimals(review.quote.request.to))} {review.quote.request.to.code}</dd></div><div className="trade-breakdown-row"><dt>Slippage</dt><dd>{review.bps / 100}%</dd></div><div className="trade-breakdown-row"><dt>Network fee limit</dt><dd>Up to {formatSpotFee(review.fee + (review.trustline?.fee ?? BigInt(0)))} XLM</dd></div>{review.trustline && <div className="trade-breakdown-row"><dt>Additional trustline reserve</dt><dd>0.50 XLM</dd></div>}<div className="trade-breakdown-row trade-breakdown-row--total"><dt>Network</dt><dd>{network.label}</dd></div></dl>
           {review.trustline && <p className="spot-quote-notice">Two wallet approvals: add the {review.quote.request.to.code} trustline, then swap after it confirms. The 0.50 XLM reserve stays in your account.</p>}
           {review.quote.soroban && Date.parse(review.quote.soroban.expiresAt) <= (now) + 5000 && <p className="spot-quote-notice" role="status">This quote expired. Close and select a fresh quote.</p>}
           <div className="review-actions"><button className="trade-button trade-button--secondary" type="button" onClick={close}>Cancel</button><button className="trade-button trade-button--primary" type="button" disabled={busy || uncertain || !ready || Boolean(review.quote.soroban && Date.parse(review.quote.soroban.expiresAt) <= now + 5000)} onClick={execute}>Swap {review.quote.request.from.code} for {review.quote.request.to.code}<Icon name="chevron-right" size={16} /></button></div>
@@ -500,9 +497,9 @@ function SpotTrading() {
         </div>}
         {stage === "confirmed" && receipt && <><div className="transaction-result is-success" role="status">
           <span><Icon name="check" size={25} /></span>
-          <div><strong className="trade-number">{receipt.received ? formatSpotAmount(receipt.received, spotAssetDecimals(submitted?.asset ?? receive)) : activity.isFetching ? <SpotValueSkeleton>0,000.00</SpotValueSkeleton> : "Confirmed"} {(submitted?.asset ?? receive).code}</strong><p>Swap confirmed on {SPOT_NETWORK.label}.</p></div>
+          <div><strong className="trade-number">{receipt.received ? formatSpotAmount(receipt.received, spotAssetDecimals(submitted?.asset ?? receive)) : activity.isFetching ? <SpotValueSkeleton>0,000.00</SpotValueSkeleton> : "Confirmed"} {(submitted?.asset ?? receive).code}</strong><p>Swap confirmed on {network.label}.</p></div>
         </div><dl className="trade-breakdown result-breakdown"><div className="trade-breakdown-row"><dt>Network fee charged</dt><dd>{formatSpotFee(receipt.fee)} XLM</dd></div><div className="trade-breakdown-row"><dt>Ledger</dt><dd>{receipt.ledger.toLocaleString("en-US")}</dd></div><div className="trade-breakdown-row trade-breakdown-row--total"><dt>Transaction</dt><dd>{explorer && <a href={explorer} target="_blank" rel="noopener noreferrer">{receipt.hash.slice(0, 8)}…{receipt.hash.slice(-6)}</a>}</dd></div></dl><button className="trade-button trade-button--primary trade-button--block review-complete-action" type="button" onClick={close}>Done</button></>}
-        {["failed", "cancelled", "unconfirmed"].includes(stage) && <><div className="transaction-result is-failure"><span><Icon name="x" size={25} /></span><div><strong>{stage === "unconfirmed" ? "Check confirmation before retrying" : stage === "cancelled" ? "Wallet approval cancelled" : "Swap failed"}</strong><p>{message}</p></div></div>{explorer && <a href={explorer} target="_blank" rel="noopener noreferrer">View {SPOT_NETWORK.name} transaction</a>}<div className="review-actions"><button className="trade-button trade-button--secondary" type="button" onClick={close}>Close</button><button className="trade-button trade-button--primary" type="button" onClick={() => uncertain ? void checkPending() : (close(), void refresh())}>{uncertain ? "Check status" : "Refresh and retry"}</button></div></>}
+        {["failed", "cancelled", "unconfirmed"].includes(stage) && <><div className="transaction-result is-failure"><span><Icon name="x" size={25} /></span><div><strong>{stage === "unconfirmed" ? "Check confirmation before retrying" : stage === "cancelled" ? "Wallet approval cancelled" : "Swap failed"}</strong><p>{message}</p></div></div>{explorer && <a href={explorer} target="_blank" rel="noopener noreferrer">View {network.name} transaction</a>}<div className="review-actions"><button className="trade-button trade-button--secondary" type="button" onClick={close}>Close</button><button className="trade-button trade-button--primary" type="button" onClick={() => uncertain ? void checkPending() : (close(), void refresh())}>{uncertain ? "Check status" : "Refresh and retry"}</button></div></>}
       </section>
     </div>, document.body)}
   </>;

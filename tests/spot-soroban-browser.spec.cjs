@@ -7,7 +7,8 @@ const { spotSacFixture } = require('./helpers/spot-sac-fixture.cjs');
 const indexedTokens = require('../components/spot-indexed-tokens.json').tokens;
 const entries = require('./fixtures/spot-aggregator-spec.json').entries;
 const horizon = 'https://horizon.stellar.org';
-const mainnetRpc = process.env.NEXT_PUBLIC_STELLAR_MAINNET_RPC_URL || 'https://mainnet.sorobanrpc.com';
+const mainnetRpc = 'https://mainnet.sorobanrpc.com';
+const { circleTestnetUsdc } = require('../components/spot-verified-assets.json');
 const leb = n => { const bytes = []; do { const b = n & 127; n >>>= 7; bytes.push(b | (n ? 128 : 0)); } while (n); return Buffer.from(bytes); };
 const name = Buffer.from('contractspecv0');
 const section = Buffer.concat([leb(name.length), name, ...entries.map(value => Buffer.from(value, 'base64'))]);
@@ -15,7 +16,7 @@ const wasm = Buffer.concat([Buffer.from([0, 97, 115, 109, 1, 0, 0, 0, 0]), leb(s
 
 async function setup(page, context, { apiEnabled = true, configError = false, nativeAlternatives = false, apiMinimum, apiOutput = '102', apiSplit = true, apiOutputs, shares, nativeOutput = '100', connect = true, loseSubmitResponse = true,
   contractTokens = {}, contractBalance = 5000000000n, contractOutput,
-  missingTrustline = false, nativeBalance = '10000', authRequired = false, trustlineSubmit = 'success' } = {}) {
+  missingTrustline = false, nativeBalance = '10000', authRequired = false, trustlineSubmit = 'success', signingNetwork = Networks.PUBLIC } = {}) {
   const attributionLogs = [];
   const pageErrors = [], rpcRequests = [], pathRequests = [];
   page.on('pageerror', error => pageErrors.push(error.message));
@@ -23,14 +24,14 @@ async function setup(page, context, { apiEnabled = true, configError = false, na
     if (message.text().startsWith('[Swap Attribution]')) attributionLogs.push({ type: message.type(), text: message.text() });
   });
   const trader = Keypair.random(), address = trader.publicKey();
-  await installSpotTestWallet(context, trader, { signingNetwork: Networks.PUBLIC });
+  await installSpotTestWallet(context, trader, { signingNetwork });
   let restoreError = false, restoreReads = 0, pausedRestore, resumeRestore;
   await page.route('https://api.blux.cc/**', async route => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/users') { restoreReads++; if (pausedRestore) await pausedRestore; }
     if (path === '/users' && restoreError) return route.fulfill({ status: 401, json: { status: 401, error: 'Session expired.' } });
     const result = path === '/auth/validate' ? { privacy_policy: '', terms: '', socials: [] }
-      : path === '/auth' ? { challenge: `lumix-spot-fixture:${address}`, network_passphrase: Networks.PUBLIC }
+      : path === '/auth' ? { challenge: `lumix-spot-fixture:${address}`, network_passphrase: signingNetwork }
       : path === '/auth/code' ? 'lumix-spot-fixture-session'
       : path === '/users' ? { auth_method: 'wallet', auth_value: 'Freighter', public_key: address, wallet: address } : undefined;
     return route.fulfill({ status: result === undefined ? 404 : 200, json: result === undefined
@@ -171,7 +172,7 @@ async function setup(page, context, { apiEnabled = true, configError = false, na
     return route.fulfill({ json: { jsonrpc: '2.0', id: request.id, result } });
   });
   await page.goto('/spot');
-  await page.evaluate(passphrase => { window.__spotTestWallet.network = passphrase; }, Networks.PUBLIC);
+  await page.evaluate(passphrase => { window.__spotTestWallet.network = passphrase; }, signingNetwork);
   if (connect) {
     await page.getByRole('button', { name: 'Connect wallet', exact: true }).last().click();
     await page.getByRole('button', { name: /Freighter/ }).click();
@@ -353,6 +354,92 @@ test('without an API, Mainnet shows one native quote and submits only a Stellar 
   expect(state.nativeOperations[0].sendAmount).toBe('101.0000000');
   expect(state.signedCall).toBeUndefined();
   expect(state.requests).toHaveLength(0);
+});
+
+test('the network switch keeps the current page and isolates native Testnet swaps', async ({ page, context }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const state = await setup(page, context, { connect: false, signingNetwork: Networks.TESTNET });
+  const spotApiRequests = [];
+  page.on('request', request => {
+    if (new URL(request.url()).pathname.startsWith('/api/spot/')) spotApiRequests.push(request.url());
+  });
+  const testnet = 'https://horizon-testnet.stellar.org';
+  const testnetIssuer = circleTestnetUsdc.issuer;
+  const account = {
+    ...state.account,
+    balances: [state.account.balances[0], { ...state.account.balances[1], asset_issuer: testnetIssuer, balance: '42' }],
+  };
+  const submissions = [];
+  await page.route(testnet + '/**', route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/') return route.fulfill({ json: { network_passphrase: Networks.TESTNET } });
+    if (url.pathname === '/ledgers') return route.fulfill({ json: { _embedded: { records: [{ base_reserve_in_stroops: 5000000, base_fee_in_stroops: 100 }] } } });
+    if (url.pathname.startsWith('/accounts/')) return route.fulfill({ json: account });
+    if (url.pathname === '/assets') return route.fulfill({ json: { _embedded: { records: [{ asset_code: 'USDC', asset_issuer: testnetIssuer, flags: { auth_required: false } }] } } });
+    if (url.pathname === '/paths/strict-send') {
+      expect(url.searchParams.get('destination_assets')).toBe('USDC:' + testnetIssuer);
+      const record = { source_asset_type: 'native', source_amount: url.searchParams.get('source_amount'),
+        destination_asset_type: 'credit_alphanum4', destination_asset_code: 'USDC', destination_asset_issuer: testnetIssuer,
+        destination_amount: '10', path: [] };
+      return route.fulfill({ json: { _embedded: { records: [record] } } });
+    }
+    if (url.pathname === '/transactions' && route.request().method() === 'POST') {
+      const tx = TransactionBuilder.fromXDR(new URLSearchParams(route.request().postData()).get('tx'), Networks.TESTNET);
+      submissions.push(tx);
+      return route.fulfill({ json: { hash: Buffer.from(tx.hash()).toString('hex'), successful: true, fee_charged: '100000', ledger: 123456 } });
+    }
+    return route.fulfill({ json: { _embedded: { records: [] } } });
+  });
+
+  const productNav = page.getByRole('navigation', { name: 'Product navigation' });
+  const switchToTestnet = page.getByRole('button', { name: 'Mainnet. Switch to Testnet' });
+  const switchToMainnet = page.getByRole('button', { name: 'Testnet. Switch to Mainnet' });
+  await expect(switchToTestnet).toContainText('AMM / order book + aggregator');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  await switchToTestnet.click();
+  await expect(switchToMainnet).toContainText('Options testing');
+  await expect(page).toHaveURL(/\/spot$/);
+
+  await productNav.getByRole('link', { name: 'Options' }).click();
+  await expect(page).toHaveURL(/\/options$/);
+  await expect(page.getByRole('heading', { name: 'Options', exact: true })).toBeVisible();
+  await switchToMainnet.click();
+  await expect(page.getByRole('heading', { name: 'Coming soon' })).toBeVisible();
+  await expect(page).toHaveURL(/\/options$/);
+  await switchToTestnet.click();
+  await expect(page.getByRole('heading', { name: 'Options', exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/\/options$/);
+
+  await productNav.getByRole('link', { name: 'Spot' }).click();
+  await expect(page).toHaveURL(/\/spot$/);
+  await expect(switchToMainnet).toBeVisible();
+
+  await page.getByRole('button', { name: 'Connect wallet', exact: true }).last().click();
+  await page.getByRole('button', { name: /Freighter/ }).click();
+  await page.getByRole('button', { name: 'Approve test wallet request' }).click();
+  await expect(page.getByRole('button', { name: /Stellar Testnet balance: 42/ })).toBeVisible();
+  await page.locator('#pay-amount').fill('10');
+  await expect(page.getByRole('radio')).toHaveCount(1);
+  await expect(page.locator('.spot-quotes')).toContainText('Stellar AMM / order book');
+  await page.getByRole('button', { name: 'Review swap', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Confirm swap' })).toContainText('Stellar Testnet');
+  await page.getByRole('button', { name: 'Swap XLM for USDC', exact: true }).click();
+  await page.getByRole('button', { name: 'Approve test wallet request' }).click();
+  await expect(page.getByRole('heading', { name: 'Swap complete' })).toBeVisible();
+  await expect(page.getByRole('dialog').getByRole('link')).toHaveAttribute('href', /\/explorer\/testnet\/tx\//);
+  expect(submissions).toHaveLength(1);
+  expect(submissions[0].operations.map(operation => operation.type)).toEqual(['pathPaymentStrictSend']);
+  expect(spotApiRequests).toHaveLength(0);
+  expect(state.submissions).toBe(0);
+
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
+  await switchToMainnet.click();
+  await expect(switchToTestnet).toBeVisible();
+  await expect(page).toHaveURL(/\/spot$/);
+  await expect(page.getByRole('button', { name: /Stellar Mainnet balance/ })).toBeVisible();
+  await expect(page.locator('#pay-amount')).toHaveValue('');
+  await productNav.getByRole('link', { name: 'Options' }).click();
+  await expect(page.getByRole('heading', { name: 'Coming soon' })).toBeVisible();
 });
 
 for (const source of ['native', 'soroban']) test(`${source} attribution receives 202 with the submitted Mainnet hash and sender`, async ({ page, context }) => {

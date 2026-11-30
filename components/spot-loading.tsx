@@ -2,7 +2,8 @@ import { Icon } from "./icon";
 import { Fragment, type ReactNode } from "react";
 import { SpotTokenIcon } from "./spot-token-icon";
 import tokenImages from "./spot-token-images.json";
-import { SPOT_MAINNET_USDC_ISSUER, SPOT_NETWORK_ID } from "./spot-network";
+import { spotNetwork } from "./spot-network";
+import { useWallet } from "./wallet-provider";
 import type { SpotAsset } from "./spot-utils";
 
 export function SpotValueSkeleton({ children }: { children: ReactNode }) {
@@ -10,15 +11,16 @@ export function SpotValueSkeleton({ children }: { children: ReactNode }) {
 }
 
 const images: Record<string, { image: string } | undefined> = tokenImages.assets;
-const usdcId = `${SPOT_NETWORK_ID}:classic:USDC:${SPOT_MAINNET_USDC_ISSUER}`;
-const assets: SpotAsset[] = [
-  { id: `${SPOT_NETWORK_ID}:native`, network: SPOT_NETWORK_ID, kind: "native", code: "XLM", name: "Stellar Lumens", icon: tokenImages.native.image },
-  { id: usdcId, network: SPOT_NETWORK_ID, kind: "classic", code: "USDC", name: "USD Coin", issuer: SPOT_MAINNET_USDC_ISSUER, icon: images[usdcId]?.image },
-];
-
 // Blux is browser-only. Keep the real card structure in the server-rendered
 // fallback, with placeholders only where a network response is needed.
 export function SpotCardLoading() {
+  const { network } = useWallet();
+  const { usdcIssuer } = spotNetwork(network);
+  const usdcId = `${network}:classic:USDC:${usdcIssuer}`;
+  const assets: SpotAsset[] = [
+    { id: `${network}:native`, network, kind: "native", code: "XLM", name: "Stellar Lumens", icon: tokenImages.native.image },
+    { id: usdcId, network, kind: "classic", code: "USDC", name: "USD Coin", issuer: usdcIssuer, icon: images[usdcId]?.image },
+  ];
   return <div className="spot-workspace">
     <section className="trade-panel swap-ticket" aria-labelledby="swap-title">
       <div className="trade-panel-header swap-ticket-head"><div><h2 className="trade-panel-title" id="swap-title">Swap assets</h2><p className="trade-panel-subtitle">Choose the assets you want to exchange.</p></div>

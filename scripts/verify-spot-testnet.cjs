@@ -75,6 +75,8 @@ async function main() {
   const report = { checkedAt: new Date().toISOString(), account: trader.publicKey(), network: 'testnet', checks: [], swaps: [], errors };
   try {
     await page.goto(appUrl, { waitUntil: 'domcontentloaded' });
+    await page.getByRole('button', { name: 'Mainnet. Switch to Testnet' }).click();
+    await page.getByRole('button', { name: 'Testnet. Switch to Mainnet' }).waitFor();
     await page.getByRole('button', { name: 'Connect wallet', exact: true }).last().click({ timeout: 30000 });
     await page.getByRole('button', { name: /Freighter/ }).click({ timeout: 20000 });
     await page.getByRole('button', { name: 'Approve test wallet request' }).click({ timeout: 20000 });

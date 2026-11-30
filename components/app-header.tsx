@@ -12,6 +12,7 @@ import wordmarkLight from "../design-system/assets/lumix-logo-type-black.png";
 import { formatFinancial } from "./financial-format";
 import { APP_ROUTES, PRODUCT_NAVIGATION, type ProductNavigationLabel } from "./app-routes";
 import { Icon } from "./icon";
+import { STELLAR_NETWORKS } from "./stellar-network";
 import { ThemeToggle } from "./theme-toggle";
 import { useAccessibleOverlay } from "./use-accessible-overlay";
 import { useWallet } from "./wallet-provider";
@@ -20,7 +21,10 @@ const accountItems = ["Portfolio", "Wallet", "Disconnect wallet"] as const;
 
 export function AppHeader({ activeItem = "Spot" }: { activeItem?: ProductNavigationLabel | null }) {
   const router = useRouter();
-  const { address, connect, disconnect, isAuthenticated, isConnecting, isReady, mainnetUsdcBalance, mainnetUsdcBalanceStatus, openProfile } = useWallet();
+  const { address, balances, balanceStatus, changeNetwork, connect, disconnect, isAuthenticated, isConnecting, isReady, network, openProfile } = useWallet();
+  const isTestnet = network === "testnet";
+  const nextNetwork = isTestnet ? "mainnet" : "testnet";
+  const networkDescription = isTestnet ? "Options testing" : "AMM / order book + aggregator";
   const [searchOpen, setSearchOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [menuAuthenticated, setMenuAuthenticated] = useState(isAuthenticated);
@@ -37,11 +41,11 @@ export function AppHeader({ activeItem = "Spot" }: { activeItem?: ProductNavigat
   }, []);
   const shortenedAddress = address && address.length > 12 ? `${address.slice(0, 5)}\u2026${address.slice(-4)}` : address ?? "";
   const compactAddress = address ? `${address.slice(0, 1)}\u2026` : "";
-  const balanceLabel = mainnetUsdcBalanceStatus === "loading"
+  const balanceLabel = balanceStatus === "loading"
     ? "… USDC"
-    : mainnetUsdcBalanceStatus === "error" || mainnetUsdcBalance === undefined
+    : balanceStatus !== "success"
       ? "— USDC"
-      : `${formatFinancial(mainnetUsdcBalance)} USDC`;
+      : `${formatFinancial(balances.USDC ?? 0)} USDC`;
 
   // A wallet can sign out outside this menu; close it so a later sign-in
   // does not reopen a stale menu.
@@ -146,10 +150,10 @@ export function AppHeader({ activeItem = "Spot" }: { activeItem?: ProductNavigat
 
             {isAuthenticated && (
               <button
-                className={`wallet-balance-control${mainnetUsdcBalanceStatus === "loading" ? " is-loading" : ""}`}
+                className={`wallet-balance-control${balanceStatus === "loading" ? " is-loading" : ""}`}
                 type="button"
-                aria-label={`Open wallet profile. Stellar Mainnet balance: ${balanceLabel}`}
-                aria-busy={mainnetUsdcBalanceStatus === "loading"}
+                aria-label={`Open wallet profile. ${STELLAR_NETWORKS[network].label} balance: ${balanceLabel}`}
+                aria-busy={balanceStatus === "loading"}
                 onClick={openProfile}
               >
                 <Icon name="wallet" size={14} />
@@ -226,18 +230,34 @@ export function AppHeader({ activeItem = "Spot" }: { activeItem?: ProductNavigat
           </div>
         </div>
 
-        <nav className="trade-nav trade-header-inner trade-header-navigation header-product-nav" aria-label="Product navigation">
-          {PRODUCT_NAVIGATION.map((item) => (
-            <Link
-              key={item.label}
-              className={item.label === activeItem ? "is-active" : ""}
-              href={item.route}
-              aria-current={item.label === activeItem ? "page" : undefined}
-            >
-              {item.label}
-            </Link>
-          ))}
-        </nav>
+        <div className="trade-header-inner trade-header-navigation">
+          <nav className="trade-nav header-product-nav" aria-label="Product navigation">
+            {PRODUCT_NAVIGATION.map((item) => (
+              <Link
+                key={item.label}
+                className={item.label === activeItem ? "is-active" : ""}
+                href={item.route}
+                aria-current={item.label === activeItem ? "page" : undefined}
+              >
+                {item.label}
+              </Link>
+            ))}
+          </nav>
+
+          <button
+            className="header-network-switch"
+            data-network={network}
+            type="button"
+            disabled={!isReady}
+            aria-label={`${STELLAR_NETWORKS[network].name}. Switch to ${STELLAR_NETWORKS[nextNetwork].name}`}
+            aria-describedby="header-network-description"
+            onClick={() => changeNetwork(nextNetwork)}
+          >
+            <strong>{STELLAR_NETWORKS[network].name}</strong>
+            <span id="header-network-description">{networkDescription}</span>
+            <Icon name="refresh" size={15} />
+          </button>
+        </div>
       </header>
 
       {searchOpen && createPortal(

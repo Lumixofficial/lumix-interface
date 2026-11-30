@@ -1,5 +1,8 @@
 import { StellarSdk } from "@bluxcc/react";
-import { LUMIX_STELLAR_NETWORK } from "./stellar-network";
+import { LUMIX_PUBLIC_CONFIG } from "./runtime-config";
+import { STELLAR_NETWORKS } from "./stellar-network";
+
+const network = STELLAR_NETWORKS.testnet;
 
 const STROOPS_PER_XLM = 10_000_000;
 const MAX_STELLAR_DECIMALS = 7;
@@ -96,7 +99,7 @@ function emitDiagnostic(
   if (process.env.NODE_ENV !== "production") {
     console.debug("[Lumix payment validation]", {
       ...diagnostic,
-      network: LUMIX_STELLAR_NETWORK.label,
+      network: network.label,
     });
   }
 }
@@ -120,7 +123,7 @@ async function requestHorizonJson<T>(
 
   emitDiagnostic(options, { step, status: "started" });
   try {
-    const response = await fetch(`${LUMIX_STELLAR_NETWORK.horizonUrl}${path}`, {
+    const response = await fetch(`${network.horizonUrl}${path}`, {
       cache: "no-store",
       headers: { Accept: "application/json" },
       signal: controller.signal,
@@ -181,7 +184,8 @@ export function normalizeStellarAmount(value: string) {
 }
 
 function findIssuedBalance(balances: readonly BalanceLine[]) {
-  const { code, issuer } = LUMIX_STELLAR_NETWORK.assets.USDC;
+  const code = "USDC";
+  const issuer = network.usdcIssuer;
   return balances.find((line) => (
     line.asset_type !== "native"
     && line.asset_code === code
@@ -203,15 +207,15 @@ export async function preparePerpetualsTestnetPayment(
   marginInput: string,
   options: PaymentValidationOptions = {},
 ): Promise<TestnetPaymentPreview> {
-  if (LUMIX_STELLAR_NETWORK.id !== "testnet") {
-    throw new PaymentPreflightError("Perpetuals demo payments are available only on Stellar Testnet.");
-  }
   if (!StellarSdk.StrKey.isValidEd25519PublicKey(sourceAddress)) {
     throw new PaymentPreflightError("Connect a standard Stellar testnet account to continue.");
   }
 
   const amount = normalizeStellarAmount(marginInput);
-  const destination = LUMIX_STELLAR_NETWORK.destinations.perpetualsDemo;
+  const destination = LUMIX_PUBLIC_CONFIG.perpetualsPaymentDestination;
+  if (!destination || !StellarSdk.StrKey.isValidEd25519PublicKey(destination)) {
+    throw new PaymentPreflightError("Configure a Stellar Testnet destination for the Perpetuals demo.");
+  }
 
   if (options.signal?.aborted) throw new PaymentValidationCancelledError();
   const validationController = new AbortController();
@@ -294,13 +298,13 @@ export async function preparePerpetualsTestnetPayment(
   }
 
   const asset = new StellarSdk.Asset(
-    LUMIX_STELLAR_NETWORK.assets.USDC.code,
-    LUMIX_STELLAR_NETWORK.assets.USDC.issuer,
+    "USDC",
+    network.usdcIssuer,
   );
   const transactionSource = new StellarSdk.Account(sourceAccount.account_id, sourceAccount.sequence);
   const transaction = new StellarSdk.TransactionBuilder(transactionSource, {
     fee: String(baseFee),
-    networkPassphrase: LUMIX_STELLAR_NETWORK.passphrase,
+    networkPassphrase: network.passphrase,
   })
     .addOperation(StellarSdk.Operation.payment({ destination, asset, amount }))
     .addMemo(StellarSdk.Memo.text("Lumix perpetual demo"))
@@ -356,12 +360,12 @@ if (
 
   return {
     amount,
-    assetCode: LUMIX_STELLAR_NETWORK.assets.USDC.code,
-    assetIssuer: LUMIX_STELLAR_NETWORK.assets.USDC.issuer,
+    assetCode: "USDC",
+    assetIssuer: network.usdcIssuer,
     destination,
     expectedHash: Array.from(transaction.hash(), (byte) => byte.toString(16).padStart(2, "0")).join(""),
     feeXlm,
-    networkLabel: LUMIX_STELLAR_NETWORK.label,
+    networkLabel: network.label,
     xdr: transaction.toXDR(),
   };
 }
@@ -380,5 +384,5 @@ export async function isTestnetTransactionConfirmed(
 }
 
 export function testnetTransactionUrl(hash: string) {
-  return `${LUMIX_STELLAR_NETWORK.explorerBaseUrl}/tx/${hash}`;
+  return `${network.explorerBaseUrl}/tx/${hash}`;
 }

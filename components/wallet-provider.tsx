@@ -33,6 +33,7 @@ export type WalletContextValue = {
   getBalance: (assetCode: string, assetIssuer?: string) => number | undefined;
   openProfile: () => void;
   refreshBalances: () => Promise<void>;
+  signTransaction: (xdr: string, network: StellarNetworkId) => Promise<string>;
   sendTransaction: (xdr: string, network: StellarNetworkId) => Promise<WalletSubmittedTransaction>;
 };
 
@@ -52,6 +53,7 @@ const disconnectedWallet: WalletContextValue = {
   getBalance: () => undefined,
   openProfile: () => undefined,
   refreshBalances: async () => undefined,
+  signTransaction: async () => { throw new Error("Wallet is not connected."); },
   sendTransaction: async () => { throw new Error("Wallet is not connected."); },
 };
 

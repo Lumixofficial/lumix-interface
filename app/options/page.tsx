@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
-import { OptionsWorkspace } from "@/components/options-workspace";
+import { NetworkOptionsWorkspace } from "@/components/live-options-workspace";
+import "./options.css";
 
 export const metadata: Metadata = {
   title: "Options | Lumix",
@@ -9,7 +10,7 @@ export const metadata: Metadata = {
 export default function OptionsPage() {
   return (
     <main className="options-page trade-container">
-      <OptionsWorkspace />
+      <NetworkOptionsWorkspace />
     </main>
   );
 }

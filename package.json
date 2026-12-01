@@ -17,7 +17,8 @@
     "test": "node --test tests/*.test.cjs",
     "test:earn": "node --test tests/earn-model.test.cjs tests/earn-detail-model.test.cjs",
     "test:earn:browser": "playwright test --config=playwright.earn.config.cjs",
-    "test:portfolio": "node --test tests/portfolio-records.test.cjs"
+    "test:portfolio": "node --test tests/portfolio-records.test.cjs",
+    "test:options:browser": "playwright test --config=playwright.options.config.cjs"
   },
   "dependencies": {
     "@bluxcc/react": "0.3.10",

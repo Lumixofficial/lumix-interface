@@ -1,0 +1,178 @@
+.live-options .options-page-header {
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.live-options-grid,
+.live-options-history-grid {
+  display: grid;
+  gap: var(--trade-space-4);
+}
+
+.live-options-grid {
+  grid-template-columns: minmax(0, 1fr) minmax(19rem, 23rem);
+  align-items: start;
+}
+
+.live-options-history-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.live-options-panel {
+  display: grid;
+  gap: var(--trade-space-4);
+  min-width: 0;
+  padding: var(--trade-space-4);
+  border: 1px solid var(--trade-border-subtle);
+  border-radius: var(--trade-radius-panel);
+  background: var(--trade-bg-surface);
+}
+
+.live-options-panel > header,
+.live-options-panel li,
+.live-options-escrow,
+.live-options-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--trade-space-2);
+  flex-wrap: wrap;
+}
+
+.live-options-panel h2,
+.live-options-panel h3,
+.live-options-panel p {
+  margin: 0;
+}
+
+.live-options-panel h2 {
+  font-size: var(--trade-type-h4-size, 1rem);
+  font-weight: 650;
+}
+
+.live-options-panel h3,
+.live-options-panel p {
+  color: var(--trade-text-secondary);
+  font-size: var(--trade-type-small-size);
+}
+
+.live-options-panel form,
+.live-options-fields,
+.live-options-fields label {
+  display: grid;
+  gap: var(--trade-space-3);
+}
+
+.live-options-fields {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.live-options-fields .is-wide {
+  grid-column: 1 / -1;
+}
+
+.live-options-fields label {
+  gap: var(--trade-space-1);
+  color: var(--trade-text-secondary);
+  font-size: var(--trade-type-small-size);
+}
+
+.live-options-fields input,
+.live-options-fields select {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--trade-control-touch);
+  padding: var(--trade-space-2);
+  border: 1px solid var(--trade-border-subtle);
+  border-radius: var(--trade-radius-control);
+  background: var(--trade-bg-raised);
+  color: var(--trade-text-primary);
+  font: inherit;
+}
+
+.live-options .trade-button {
+  min-height: var(--trade-control-touch);
+}
+
+.live-options-panel .live-options-hint {
+  line-height: 1.45;
+}
+
+.live-options-escrow strong {
+  color: var(--trade-text-primary);
+  font-family: var(--trade-font-data);
+}
+
+.live-options-table {
+  overflow-x: auto;
+}
+
+.live-options-table table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: var(--trade-type-small-size);
+}
+
+.live-options-table th,
+.live-options-table td {
+  padding: var(--trade-space-2);
+  border-bottom: 1px solid var(--trade-border-subtle);
+}
+
+.live-options-table td:nth-child(-n+5),
+.live-options-table tbody th {
+  white-space: nowrap;
+}
+
+.live-options-history {
+  margin-top: var(--trade-space-4);
+}
+
+.live-options-history p,
+.live-options-history ul {
+  margin: var(--trade-space-2) 0 0;
+}
+
+.live-options-history ul {
+  padding: 0;
+  list-style: none;
+}
+
+.live-options-history li {
+  padding-block: var(--trade-space-2);
+  border-top: 1px solid var(--trade-border-subtle);
+}
+
+.live-options-history li span {
+  display: block;
+  color: var(--trade-text-secondary);
+  font-size: var(--trade-type-small-size);
+}
+
+.live-options-error,
+.live-options-activity {
+  margin-block: var(--trade-space-3);
+  overflow-wrap: anywhere;
+}
+
+.live-options-error {
+  color: var(--trade-negative-text, var(--trade-text-primary));
+}
+
+.live-options-activity a,
+.live-options-error a {
+  color: var(--trade-accent-text);
+  text-decoration: underline;
+}
+
+@media (max-width: 850px) {
+  .live-options-grid,
+  .live-options-history-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .live-options-grid > section:nth-child(2) {
+    grid-row: 1;
+  }
+}

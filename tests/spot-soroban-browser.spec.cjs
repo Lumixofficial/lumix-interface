@@ -391,6 +391,10 @@ test('the network switch keeps the current page and isolates native Testnet swap
     return route.fulfill({ json: { _embedded: { records: [] } } });
   });
 
+  const expectedOptionsHeading = (network) => {
+    const address = process.env['NEXT_PUBLIC_OPTIONS_' + network + '_CONTRACT_ID']?.trim();
+    return address && /^C[A-Z2-7]{55}$/.test(address) ? 'Options' : 'Coming soon';
+  };
   const productNav = page.getByRole('navigation', { name: 'Product navigation' });
   const switchToTestnet = page.getByRole('button', { name: 'Mainnet. Switch to Testnet' });
   const switchToMainnet = page.getByRole('button', { name: 'Testnet. Switch to Mainnet' });
@@ -402,12 +406,12 @@ test('the network switch keeps the current page and isolates native Testnet swap
 
   await productNav.getByRole('link', { name: 'Options' }).click();
   await expect(page).toHaveURL(/\/options$/);
-  await expect(page.getByRole('heading', { name: 'Options', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: expectedOptionsHeading('TESTNET'), exact: true })).toBeVisible();
   await switchToMainnet.click();
-  await expect(page.getByRole('heading', { name: 'Coming soon' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: expectedOptionsHeading('MAINNET'), exact: true })).toBeVisible();
   await expect(page).toHaveURL(/\/options$/);
   await switchToTestnet.click();
-  await expect(page.getByRole('heading', { name: 'Options', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: expectedOptionsHeading('TESTNET'), exact: true })).toBeVisible();
   await expect(page).toHaveURL(/\/options$/);
 
   await productNav.getByRole('link', { name: 'Spot' }).click();

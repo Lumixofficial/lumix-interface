@@ -237,6 +237,21 @@ function WalletController({ children }: { children: ReactNode }) {
     await refetchBalances();
   }, [isAuthenticated, refetchBalances]);
 
+  const signTransaction = useCallback(async (xdr: string, id: StellarNetworkId) => {
+    const state = getState();
+    if (!state.authState.isAuthenticated || state.user?.address !== address) {
+      throw new Error("The connected account changed. Review the transaction again.");
+    }
+    const passphrase = networks[id];
+    if (state.stellar?.activeNetwork !== passphrase
+      || (state.user?.authMethod === "wallet" && state.user.walletPassphrase !== passphrase)) {
+      throw new Error(`Switch the wallet to ${STELLAR_NETWORKS[id].label} before approving this transaction.`);
+    }
+    const signed = await blux.signTransaction(xdr, { network: passphrase });
+    if (typeof signed !== "string" || !signed) throw new Error("The wallet returned no signed transaction.");
+    return signed;
+  }, [address, blux]);
+
   const sendTransaction = useCallback(async (xdr: string, id: StellarNetworkId): Promise<WalletSubmittedTransaction> => {
     if (!isAuthenticated) throw new Error("Wallet is not connected.");
     const network = networks[id];
@@ -275,8 +290,9 @@ function WalletController({ children }: { children: ReactNode }) {
     getBalance,
     openProfile,
     refreshBalances,
+    signTransaction,
     sendTransaction,
-  }), [address, balanceError, balanceStatus, balances, changeNetwork, clearConnectionMessage, connect, connectionMessage, disconnect, getBalance, isAuthenticated, isConnecting, network.id, openProfile, providerReady, refreshBalances, sendTransaction, walletNetwork]);
+  }), [address, balanceError, balanceStatus, balances, changeNetwork, clearConnectionMessage, connect, connectionMessage, disconnect, getBalance, isAuthenticated, isConnecting, network.id, openProfile, providerReady, refreshBalances, sendTransaction, signTransaction, walletNetwork]);
 
   return <WalletContext.Provider value={walletState}>
     {connectionMessage && (

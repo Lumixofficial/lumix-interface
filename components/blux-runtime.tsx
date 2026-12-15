@@ -1,16 +1,20 @@
 "use client";
 
+import { usePathname } from "next/navigation";
 import {
   BluxEvent,
   BluxProvider,
   events,
   getState,
   networks,
+  StellarSdk,
   useBalances,
   useBlux,
   useNetwork,
   useSwitchNetwork,
 } from "@bluxcc/react";
+import { getNetwork as getFreighterNetwork } from "@stellar/freighter-api";
+import { useQuery } from "@tanstack/react-query";
 import {
   type ComponentProps,
   type ReactNode,
@@ -52,9 +56,32 @@ function walletBalanceError(error: unknown, label: string) {
   return message ? `The wallet balance could not be loaded on ${label}: ${message}` : `The wallet balance could not be loaded on ${label}.`;
 }
 
+async function readOptionsWalletNetwork(state: ReturnType<typeof getState>) {
+  const user = state.user;
+  // Blux can fill the restored session's walletPassphrase from the app network.
+  // Its public store exposes wallet names, so read Freighter through its API.
+  if (!state.authState.isAuthenticated || user?.authMethod !== "wallet" || user.authValue.trim().toLowerCase() !== "freighter") return null;
+  const reported = await getFreighterNetwork().catch(() => undefined);
+  if (!reported || reported.error) return null;
+  const passphrase = reported.networkPassphrase?.trim();
+  if (passphrase && Object.values<string>(StellarSdk.Networks).includes(passphrase)) return passphrase;
+  const networkName = (reported.network || passphrase)?.trim().toLowerCase().replace(/\s/g, "");
+  switch (networkName) {
+    case "testnet":
+    case "stellartestnet": return networks.testnet;
+    case "public":
+    case "mainnet":
+    case "stellarmainnet": return networks.mainnet;
+    case "futurenet": return StellarSdk.Networks.FUTURENET;
+    case "custom":
+    case "customnetwork": return passphrase || null;
+    default: return null;
+  }
+}
+
 const darkAppearance = {
   logo: "https://i.ibb.co/Kj8Rmyf7/lumix-logo-type-white.png",
-  fontFamily: "'Inter Variable', Inter, sans-serif",
+  fontFamily: "var(--lumix-inter), Inter, sans-serif",
   textColor: "#f4f4f5",
   accentColor: "#2e5cff",
   background: "#0a0a0b",
@@ -72,7 +99,7 @@ const darkAppearance = {
 
 const lightAppearance = {
   logo: "https://i.ibb.co/8gTSX5md/lumix-logo-type-black.png",
-  fontFamily: "'Inter Variable', Inter, sans-serif",
+  fontFamily: "var(--lumix-inter), Inter, sans-serif",
   textColor: "#17171a",
   accentColor: "#244de0",
   background: "#fafafd",
@@ -105,6 +132,7 @@ function useLumixTheme() {
 }
 
 function WalletController({ children }: { children: ReactNode }) {
+  const isOptions = usePathname() === "/options";
   const blux = useBlux();
   const passphrase = useNetwork();
   const network = STELLAR_NETWORKS[passphrase === networks.testnet ? "testnet" : "mainnet"];
@@ -114,9 +142,33 @@ function WalletController({ children }: { children: ReactNode }) {
   const restoredAddress = blux.user?.address || undefined;
   const isAuthenticated = providerReady && blux.isAuthenticated && Boolean(restoredAddress);
   const address = isAuthenticated ? restoredAddress : undefined;
-  const walletNetwork = isAuthenticated ? blux.user?.walletPassphrase : undefined;
+  const checkOptionsNetwork = isOptions && network.id === "testnet" && isAuthenticated;
+  const optionsWalletNetwork = useQuery({
+    queryKey: ["lumix", "options-wallet-network", address, blux.user?.authValue],
+    queryFn: () => readOptionsWalletNetwork(getState()),
+    enabled: checkOptionsNetwork,
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: "always",
+  });
+  const refetchOptionsWalletNetwork = optionsWalletNetwork.refetch;
+  const refreshOptionsWalletNetwork = useCallback(async () => {
+    if (!checkOptionsNetwork) return null;
+    const result = await refetchOptionsWalletNetwork({ cancelRefetch: false });
+    return result.isSuccess ? result.data : null;
+  }, [checkOptionsNetwork, refetchOptionsWalletNetwork]);
+  const walletNetwork = checkOptionsNetwork
+    ? optionsWalletNetwork.isSuccess ? optionsWalletNetwork.data ?? undefined : undefined
+    : isAuthenticated ? blux.user?.walletPassphrase : undefined;
   const [isConnecting, setIsConnecting] = useState(false);
   const [connectionMessage, setConnectionMessage] = useState("");
+  useEffect(() => {
+    if (!checkOptionsNetwork) return;
+    const refresh = () => void refreshOptionsWalletNetwork();
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [checkOptionsNetwork, refreshOptionsWalletNetwork]);
+
   useEffect(() => {
     // Blux otherwise follows an extension wallet's network after login.
     if (providerReady) changeNetwork("mainnet");
@@ -131,13 +183,13 @@ function WalletController({ children }: { children: ReactNode }) {
     {
       enabled: isAuthenticated,
       gcTime: 0,
-      refetchOnMount: "always",
-      refetchOnReconnect: "always",
-      refetchOnWindowFocus: "always",
-      refetchInterval: 10_000,
+      refetchOnMount: isOptions ? true : "always",
+      refetchOnReconnect: isOptions ? true : "always",
+      refetchOnWindowFocus: isOptions ? true : "always",
+      refetchInterval: isOptions ? 30_000 : 10_000,
       refetchIntervalInBackground: false,
       retry: 1,
-      staleTime: 0,
+      staleTime: isOptions ? 10_000 : 0,
     },
   );
   const refetchBalances = balancesQuery.refetch;
@@ -243,14 +295,23 @@ function WalletController({ children }: { children: ReactNode }) {
       throw new Error("The connected account changed. Review the transaction again.");
     }
     const passphrase = networks[id];
-    if (state.stellar?.activeNetwork !== passphrase
-      || (state.user?.authMethod === "wallet" && state.user.walletPassphrase !== passphrase)) {
+    if (state.stellar?.activeNetwork !== passphrase) {
+      throw new Error(`Switch to ${STELLAR_NETWORKS[id].label} before approving this transaction.`);
+    }
+    if (isOptions && id === "testnet") {
+      const confirmed = await refreshOptionsWalletNetwork();
+      const current = getState();
+      if (!current.authState.isAuthenticated || current.user !== state.user || current.stellar?.activeNetwork !== passphrase) {
+        throw new Error("The wallet or network changed. Review the action again.");
+      }
+      if (confirmed && confirmed !== passphrase) throw new Error("Switch your wallet to Stellar Testnet.");
+    } else if (state.user?.authMethod === "wallet" && state.user.walletPassphrase !== passphrase) {
       throw new Error(`Switch the wallet to ${STELLAR_NETWORKS[id].label} before approving this transaction.`);
     }
     const signed = await blux.signTransaction(xdr, { network: passphrase });
     if (typeof signed !== "string" || !signed) throw new Error("The wallet returned no signed transaction.");
     return signed;
-  }, [address, blux]);
+  }, [address, blux, isOptions, refreshOptionsWalletNetwork]);
 
   const sendTransaction = useCallback(async (xdr: string, id: StellarNetworkId): Promise<WalletSubmittedTransaction> => {
     if (!isAuthenticated) throw new Error("Wallet is not connected.");
@@ -290,9 +351,10 @@ function WalletController({ children }: { children: ReactNode }) {
     getBalance,
     openProfile,
     refreshBalances,
+    refreshOptionsWalletNetwork,
     signTransaction,
     sendTransaction,
-  }), [address, balanceError, balanceStatus, balances, changeNetwork, clearConnectionMessage, connect, connectionMessage, disconnect, getBalance, isAuthenticated, isConnecting, network.id, openProfile, providerReady, refreshBalances, sendTransaction, signTransaction, walletNetwork]);
+  }), [address, balanceError, balanceStatus, balances, changeNetwork, clearConnectionMessage, connect, connectionMessage, disconnect, getBalance, isAuthenticated, isConnecting, network.id, openProfile, providerReady, refreshBalances, refreshOptionsWalletNetwork, sendTransaction, signTransaction, walletNetwork]);
 
   return <WalletContext.Provider value={walletState}>
     {connectionMessage && (

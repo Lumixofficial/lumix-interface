@@ -1,34 +1,26 @@
 "use client";
 
-import { useLayoutEffect } from "react";
 import { Icon } from "./icon";
 
 const THEME_STORAGE_KEY = "lumix-theme";
 
-function readStoredTheme() {
+function applyNextTheme() {
+  const root = document.documentElement;
+  const nextTheme = root.dataset.theme === "light" ? "dark" : "light";
+  root.dataset.theme = nextTheme;
   try {
-    const storedTheme = window.localStorage.getItem(THEME_STORAGE_KEY);
-    return storedTheme === "light" || storedTheme === "dark" ? storedTheme : null;
+    window.localStorage.setItem(THEME_STORAGE_KEY, nextTheme);
   } catch {
-    return null;
+    // The selected theme still applies for this session when storage is unavailable.
   }
 }
 
 export function ThemeToggle() {
-  useLayoutEffect(() => {
-    const storedTheme = readStoredTheme();
-    if (storedTheme) document.documentElement.dataset.theme = storedTheme;
-  }, []);
-
   function toggleTheme() {
-    const currentTheme = document.documentElement.dataset.theme === "light" ? "light" : "dark";
-    const nextTheme = currentTheme === "dark" ? "light" : "dark";
-
-    document.documentElement.dataset.theme = nextTheme;
-    try {
-      window.localStorage.setItem(THEME_STORAGE_KEY, nextTheme);
-    } catch {
-      // The selected theme still applies for this session when storage is unavailable.
+    if (document.startViewTransition && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      document.startViewTransition(applyNextTheme);
+    } else {
+      applyNextTheme();
     }
   }
 

@@ -24,7 +24,7 @@ export function AppHeader({ activeItem = "Spot" }: { activeItem?: ProductNavigat
   const { address, balances, balanceStatus, changeNetwork, connect, disconnect, isAuthenticated, isConnecting, isReady, network, openProfile } = useWallet();
   const isTestnet = network === "testnet";
   const nextNetwork = isTestnet ? "mainnet" : "testnet";
-  const networkDescription = isTestnet ? "Options testing" : "AMM / order book + aggregator";
+  const prefetch = activeItem === "Options" ? false : undefined;
   const [searchOpen, setSearchOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [menuAuthenticated, setMenuAuthenticated] = useState(isAuthenticated);
@@ -131,7 +131,7 @@ export function AppHeader({ activeItem = "Spot" }: { activeItem?: ProductNavigat
     <>
       <header className="trade-app-header" aria-label="Application header">
         <div className="trade-header-inner trade-header-primary">
-          <Link className="trade-brand-slot" href={APP_ROUTES.home} aria-label="Lumix Spot">
+          <Link className="trade-brand-slot" href={APP_ROUTES.home} prefetch={prefetch} aria-label="Lumix Spot">
             <Image className="lumix-wordmark lumix-wordmark--dark" src={wordmarkDark} alt="" aria-hidden="true" priority />
             <Image className="lumix-wordmark lumix-wordmark--light" src={wordmarkLight} alt="" aria-hidden="true" priority />
             <Image className="lumix-app-icon lumix-app-icon--dark" src={iconDark} alt="" aria-hidden="true" priority />
@@ -237,6 +237,7 @@ export function AppHeader({ activeItem = "Spot" }: { activeItem?: ProductNavigat
                 key={item.label}
                 className={item.label === activeItem ? "is-active" : ""}
                 href={item.route}
+                prefetch={prefetch}
                 aria-current={item.label === activeItem ? "page" : undefined}
               >
                 {item.label}
@@ -250,12 +251,9 @@ export function AppHeader({ activeItem = "Spot" }: { activeItem?: ProductNavigat
             type="button"
             disabled={!isReady}
             aria-label={`${STELLAR_NETWORKS[network].name}. Switch to ${STELLAR_NETWORKS[nextNetwork].name}`}
-            aria-describedby="header-network-description"
             onClick={() => changeNetwork(nextNetwork)}
           >
             <strong>{STELLAR_NETWORKS[network].name}</strong>
-            <span id="header-network-description">{networkDescription}</span>
-            <Icon name="refresh" size={15} />
           </button>
         </div>
       </header>

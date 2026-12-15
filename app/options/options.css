@@ -150,20 +150,837 @@
   font-size: var(--trade-type-small-size);
 }
 
-.live-options-error,
-.live-options-activity {
+.options-market-toolbar .trade-button--primary:not(.wallet-connect-button) {
+  font-size: var(--trade-type-small-size);
+  font-weight: 500;
+}
+
+.trade-segmented.options-expiry-segments {
+  display: flex;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.trade-segmented.options-expiry-segments button {
+  min-width: max-content;
+  flex: 1 0 auto;
+  white-space: nowrap;
+}
+
+.option-create-label,
+.option-strike-field > span:first-child,
+.option-trade-panel > .option-settlement-field > span:first-child {
+  color: var(--trade-text-secondary);
+  font: 600 var(--trade-type-small-size)/1.3 var(--trade-font-sans);
+}
+
+.option-trade-panel > .option-settlement-field {
+  margin-top: 0;
+}
+
+.option-strike-input b,
+.option-trade-panel > .option-settlement-field b {
+  font: 600 var(--trade-type-caption-size)/1.3 var(--trade-font-sans);
+}
+
+.options-pair-trigger--segmented > svg {
+  transition: transform var(--trade-duration-hover) var(--trade-ease-standard);
+}
+
+.options-time-in-force-menu .asset-select-option {
+  grid-template-columns: minmax(0, 1fr) 1rem;
+  min-height: 4.25rem;
+  gap: var(--trade-space-2);
+  padding: var(--trade-space-2) var(--trade-space-3);
+}
+
+.option-time-in-force-copy {
+  display: grid;
+  gap: var(--trade-space-1);
+}
+
+.option-time-in-force-copy strong {
+  font-size: var(--trade-type-small-size);
+  font-weight: 650;
+}
+
+.option-time-in-force-copy small {
+  color: var(--trade-text-secondary);
+  font-size: var(--trade-type-caption-size);
+  line-height: 1.4;
+}
+
+.options-time-in-force-menu [aria-disabled="true"] {
+  color: var(--trade-text-muted);
+  cursor: not-allowed;
+}
+
+.options-time-in-force-menu [aria-disabled="true"] small {
+  color: inherit;
+}
+
+.testnet-expiry-control {
+  position: relative;
+}
+
+.testnet-expiry-calendar {
+  position: absolute;
+  z-index: 2;
+  inset-block-start: calc(100% + var(--trade-space-2));
+  inset-inline-start: 0;
+  display: none;
+  width: 100%;
+  gap: var(--trade-space-2);
+  padding: var(--trade-space-2);
+  border: 1px solid var(--trade-border-default);
+  border-radius: var(--trade-radius-control);
+  background: var(--trade-bg-overlay);
+  box-shadow: var(--trade-tooltip-shadow);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(var(--expiry-slide-offset, -4px));
+  transition:
+    opacity var(--trade-duration-popover) var(--trade-ease-enter),
+    transform var(--trade-duration-popover) var(--trade-ease-enter),
+    display var(--trade-duration-popover) allow-discrete;
+}
+
+.testnet-expiry-calendar[data-open="true"] {
+  display: grid;
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0);
+}
+
+@starting-style {
+  .testnet-expiry-calendar[data-open="true"] {
+    opacity: 0;
+    transform: translateY(var(--expiry-slide-offset, -4px));
+  }
+}
+
+.testnet-expiry-month,
+.testnet-expiry-times {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--trade-space-2);
+}
+
+.testnet-expiry-month strong {
+  flex: 1;
+  text-align: center;
+  font-size: var(--trade-type-small-size);
+  font-weight: 650;
+}
+
+.testnet-expiry-month .trade-icon-button {
+  flex: 0 0 auto;
+}
+
+.testnet-expiry-previous {
+  rotate: 180deg;
+}
+
+.testnet-expiry-days {
+  --expiry-day-height: var(--trade-control-sm);
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  row-gap: var(--trade-space-1);
+  text-align: center;
+  font-size: var(--trade-type-caption-size);
+  font-variant-numeric: tabular-nums;
+}
+
+.testnet-expiry-days > span {
+  color: var(--trade-text-muted);
+}
+
+.testnet-expiry-days > button {
+  min-height: var(--expiry-day-height);
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--trade-radius-sm);
+  background: transparent;
+  color: var(--trade-text-primary);
+  font-weight: 600;
+  transition: background-color var(--trade-duration-hover) var(--trade-ease-standard),
+    border-color var(--trade-duration-hover) var(--trade-ease-standard);
+}
+
+:root:not([data-theme="light"]) .testnet-expiry-days > button:enabled {
+  color: #fff;
+}
+
+.testnet-expiry-days > button:disabled {
+  color: var(--trade-text-disabled);
+  cursor: default;
+}
+
+.testnet-expiry-days > button:enabled:hover {
+  background: var(--trade-hover-wash-strong);
+}
+
+.testnet-expiry-days > button:enabled[aria-pressed="true"],
+.testnet-expiry-times > button[aria-pressed="true"] {
+  border-color: var(--trade-accent);
+  background: var(--trade-accent-selected);
+}
+
+.testnet-expiry-days > button:focus-visible {
+  outline: 2px solid var(--trade-accent);
+  outline-offset: -2px;
+}
+
+.testnet-expiry-times {
+  flex-wrap: wrap;
+}
+
+.options-pair-trigger .spot-token-icon {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+.options-pair-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--trade-space-2);
+}
+
+.option-inline-feedback {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--trade-space-2);
   margin-block: var(--trade-space-3);
+  padding: calc(var(--trade-space-2) + 2px) var(--trade-space-3);
+  font-size: calc(var(--trade-type-caption-size) + 1px);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  animation: trade-fade-in var(--trade-duration-control) var(--trade-ease-enter);
+}
+
+.option-inline-feedback > svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.options-loading-content,
+.options-chain-table-stack {
+  --options-loading-fade: var(--trade-duration-control);
+}
+
+.options-loading-content {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  max-inline-size: 100%;
+}
+
+span.options-loading-content {
+  display: inline-grid;
+  vertical-align: middle;
+}
+
+.options-loading-content > * {
+  grid-area: 1 / 1;
+  min-inline-size: 0;
+  transition: opacity var(--options-loading-fade) var(--trade-ease-enter);
+}
+
+.options-loading-placeholder {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-items: center;
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--options-loading-fade) var(--trade-ease-enter), visibility var(--options-loading-fade);
+}
+
+.options-loading-content[data-loading="true"] > .options-loading-placeholder {
+  position: static;
+  visibility: visible;
+  opacity: 1;
+  transition: none;
+}
+
+.options-loading-content[data-loading="true"] > .options-loading-result {
+  visibility: hidden;
+  opacity: 0;
+  transition: none;
+}
+
+.options-loading-content[data-loading="false"] > .options-loading-placeholder .trade-skeleton {
+  animation-play-state: paused;
+}
+
+.options-loading-placeholder .trade-skeleton,
+.position-placeholder,
+.options-chain-skeleton .trade-skeleton {
+  --skeleton-base: color-mix(in srgb, var(--trade-text-primary) 6%, var(--trade-bg-raised));
+  --skeleton-highlight: color-mix(in srgb, var(--trade-text-primary) 16%, var(--trade-bg-raised));
+  background-image: linear-gradient(90deg, var(--skeleton-base) 20%, var(--skeleton-highlight) 50%, var(--skeleton-base) 80%);
+}
+
+.options-value-skeleton {
+  display: block;
+  inline-size: var(--options-value-width);
+  block-size: 0.75em;
+}
+
+.options-loading-content[data-loading="false"] .options-value-skeleton {
+  max-inline-size: 100%;
+}
+
+.options-price-loading { --options-value-width: 7rem; }
+.options-countdown-loading { --options-value-width: 4.5rem; }
+.options-selected-date-loading { --options-value-width: 3rem; }
+.options-expiry-subtitle-loading { --options-value-width: 11rem; }
+.options-calendar-month-loading { --options-value-width: 7rem; }
+
+.options-price-loading .options-loading-result {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.options-expiry-date-skeleton {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  inline-size: 8.25rem;
+  min-block-size: var(--trade-control-md);
+}
+
+.options-expiry-date-skeleton > span {
+  inline-size: 6.5rem;
+  block-size: 0.75rem;
+}
+
+.options-calendar-days-loading > .options-loading-placeholder {
+  align-items: start;
+  overflow: clip;
+}
+
+.testnet-expiry-day-skeletons > span:nth-child(n + 8) {
+  display: grid;
+  min-block-size: var(--expiry-day-height);
+  place-items: center;
+}
+
+.testnet-expiry-day-skeletons .trade-skeleton {
+  inline-size: 1.125rem;
+  block-size: 0.625rem;
+}
+
+.options-chain-table-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-y: clip;
+}
+
+.options-chain-table-stack > div {
+  display: grid;
+  grid-area: 1 / 1;
+  align-self: start;
+}
+
+.options-chain-table-stack > div > div {
+  min-block-size: 0;
+}
+
+.options-chain-results {
+  grid-template-rows: 1fr;
+  transition: grid-template-rows var(--options-loading-fade) var(--trade-ease-standard);
+}
+
+.options-chain-results tbody {
+  transition: opacity var(--options-loading-fade) var(--trade-ease-enter);
+}
+
+.options-chain-skeleton {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  /* Hold the placeholder height through the fade before settling to the result. */
+  transition:
+    opacity var(--options-loading-fade) var(--trade-ease-enter),
+    visibility var(--options-loading-fade),
+    grid-template-rows var(--options-loading-fade) var(--trade-ease-standard) var(--options-loading-fade);
+}
+
+.options-chain-table-stack[data-chain-loading="true"] .options-chain-results,
+.options-chain-table-stack[data-chain-loading="true"] .options-chain-skeleton {
+  transition: none;
+}
+
+.options-chain-table-stack[data-chain-loading="true"] .options-chain-results {
+  grid-template-rows: 0fr;
+}
+
+.options-chain-table-stack[data-chain-loading="true"] .options-chain-results tbody {
+  opacity: 0;
+  transition: none;
+}
+
+.options-chain-table-stack[data-chain-loading="true"] .options-chain-skeleton {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+}
+
+.options-chain-skeleton thead {
+  visibility: hidden;
+}
+
+.options-chain-skeleton .trade-skeleton {
+  display: block;
+  margin-inline: auto;
+}
+
+.options-chain-skeleton-bar {
+  inline-size: min(80%, 3rem);
+  block-size: 0.75rem;
+}
+
+.options-chain-skeleton .option-level-size .options-chain-skeleton-bar {
+  inline-size: min(85%, 3.75rem);
+}
+
+.option-whole-order {
+  min-width: 0;
+  width: 100%;
+  min-height: var(--trade-control-touch);
+  padding-inline: var(--trade-space-2);
+  border: 0;
+  background: var(--trade-bg-raised);
+  color: var(--trade-text-primary);
+  font-family: var(--trade-font-data);
+  font-size: var(--trade-type-data-sm);
+}
+
+.options-chain-table-stack[data-chain-loading="false"] .trade-skeleton {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .testnet-expiry-calendar {
+    --expiry-slide-offset: 0px;
+  }
+
+  .options-loading-content,
+  .options-chain-table-stack {
+    --options-loading-fade: 0ms;
+  }
+
+  .options-loading-placeholder .trade-skeleton,
+  .options-chain-skeleton .trade-skeleton {
+    animation-name: none;
+  }
+}
+
+@media (max-width: 47.9375rem) {
+  .testnet-options .options-mobile-table .trade-number {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .testnet-expiry-days {
+    --expiry-day-height: var(--trade-control-touch);
+  }
+
+  .options-expiry-date-skeleton {
+    min-block-size: calc(var(--trade-control-touch) + 2 * var(--trade-space-1) + 2px);
+  }
+}
+
+/* Positions & Orders — the header and its data use the same table cell geometry. */
+.options-my-orders .options-orders-table :is(th, td) {
+  text-align: center;
+  vertical-align: middle;
+}
+
+.options-my-orders .options-orders-table th {
+  font-size: var(--trade-type-caption-size);
+  letter-spacing: normal;
+  text-transform: none;
+  padding-inline: var(--trade-space-2);
+}
+
+.options-orders-table tbody tr {
+  transition: background-color var(--trade-duration-hover) var(--trade-ease-standard);
+}
+
+.options-orders-table .option-order-side {
+  min-width: 3.75rem;
+  min-height: 1.5rem;
+}
+
+.options-orders-table .option-order-status {
+  min-width: 5rem;
+  min-height: 1.5rem;
+}
+
+@media (min-width: 48rem) {
+  .options-my-orders .options-orders-table td {
+    height: 4.5rem;
+    padding: var(--trade-space-3) var(--trade-space-2);
+  }
+
+  .options-my-orders .options-order-actions {
+    display: table-cell;
+  }
+
+  .position-table { table-layout: fixed; }
+  .position-table th:first-child { width: 17%; }
+  .position-table th:nth-child(2) { width: 9%; }
+  .position-table th:nth-child(3) { width: 11%; }
+  .position-table th:nth-child(4),
+  .position-table th:nth-child(5) { width: 13%; }
+  .position-table th:nth-child(6) { width: 16%; }
+  .position-table th:nth-child(7) { width: 12%; }
+  .position-table th:last-child { width: 9%; }
+
+  .options-my-orders .position-table :is(th, td, .option-order-status, .options-order-identity strong) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .position-table .option-order-status { max-width: 100%; }
+  .position-table td.is-numeric { text-wrap: balance; }
+  .position-table .options-order-actions button {
+    max-width: 100%;
+    padding-inline: 0.25rem;
+    white-space: normal;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .position-table tbody { animation: payoff-reveal 140ms ease-out; }
+}
+
+.position-indicative {
+  position: relative;
+  display: block;
+  width: fit-content;
+  margin: 0.1875rem auto 0;
+  font: 500 var(--trade-type-micro-size) var(--trade-font-sans);
+  color: var(--trade-text-secondary);
+  text-decoration: underline dotted var(--trade-text-muted);
+  text-underline-offset: 0.2em;
+  cursor: help;
+}
+
+.position-table td:has(.position-indicative),
+.options-orders-table-wrap:has(.position-table) {
+  overflow: visible;
+}
+
+.position-table .position-row:not([aria-hidden]) {
+  cursor: pointer;
+}
+
+.position-table .position-row:is(:hover, :focus-within, [data-expanded="true"]) {
+  background-color: var(--trade-row-hover);
+}
+
+.options-orders-table.position-table tbody tr.position-row {
+  border-bottom: 0;
+}
+
+.position-table .options-order-identity strong {
+  font-weight: 600;
+  font-size: var(--trade-type-data-sm);
+}
+
+.position-table .options-order-identity small {
+  margin-top: 0.25rem;
+  font-size: var(--trade-type-caption-size);
+}
+
+.position-countdown {
+  color: var(--trade-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.position-toggle,
+.position-info {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+  color: var(--trade-text-secondary);
+}
+
+.position-toggle {
+  width: 2.25rem;
+  height: 2.25rem;
+  border: 0;
+  border-radius: var(--trade-radius-sm);
+  background: transparent;
+  cursor: pointer;
+}
+
+.position-toggle:hover {
+  background: var(--trade-hover-wash-strong);
+}
+
+.position-toggle svg {
+  transition: transform 160ms ease-out;
+}
+
+.position-toggle[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+.position-info {
+  margin-left: 0.375rem;
+  cursor: help;
+}
+
+:is(.position-info, .position-indicative) [role="tooltip"] {
+  position: absolute;
+  z-index: 1;
+  width: min(21rem, 80vw);
+  padding: 0.75rem;
+  border: 1px solid var(--trade-border-default);
+  border-radius: var(--trade-radius-sm);
+  background: var(--trade-bg-overlay);
+  box-shadow: var(--trade-tooltip-shadow);
+  color: var(--trade-text-primary);
+  white-space: normal;
+  text-align: left;
+  pointer-events: none;
+  opacity: 0;
+  font: 400 var(--trade-type-caption-size)/1.5 var(--trade-font-sans);
+  transform: translate(-25%, -65%);
+  transition: opacity var(--trade-duration-hover) ease-out;
+}
+
+.position-indicative [role="tooltip"] {
+  left: 50%;
+  bottom: calc(100% + 0.5rem);
+  transform: translateX(-50%);
+  width: min(17rem, 75vw);
+}
+
+:is(.position-info, .position-indicative):is(:hover, :focus) [role="tooltip"] {
+  opacity: 1;
+}
+
+.options-my-orders .position-table .position-expansion td {
+  display: table-cell;
+  padding: 0;
+  height: auto;
+  white-space: normal;
+  text-align: left;
+}
+
+.position-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 180ms ease-out, opacity 140ms ease-out;
+}
+
+.position-collapse[data-expanded="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.position-collapse > div {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.position-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 24rem) minmax(0, 35rem);
+  justify-content: center;
+  gap: clamp(2rem, 5vw, 4.5rem);
+  padding: 1.5rem clamp(1.25rem, 3vw, 3rem);
+  background: var(--trade-bg-surface);
+}
+
+.position-panel section {
+  min-width: 0;
+}
+
+.position-panel h3 {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin: 0 0 1rem;
+  font-size: 0.9375rem;
+  font-weight: 650;
+}
+
+.position-panel h3 span,
+.position-panel p,
+.position-notice {
+  font-size: var(--trade-type-caption-size);
+  font-weight: 400;
+  color: var(--trade-text-muted);
+}
+
+.position-notice {
+  margin: 0;
+  padding: 0.75rem 1rem;
+  border-top: 1px solid var(--trade-border-subtle);
+  text-align: center;
+}
+
+.position-panel dl {
+  margin: 0;
+}
+
+.option-history-details {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 1rem 3rem;
+  margin: 0;
+  padding: 1rem;
+  text-align: center;
+}
+
+.option-history-details dd {
+  margin: 0.375rem 0 0;
+  font-family: var(--trade-font-data);
+}
+
+.position-panel dl div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-block: 0.65rem;
+}
+
+.position-panel dt,
+.option-history-details dt {
+  color: var(--trade-text-secondary);
+}
+
+.position-panel dd {
+  min-width: 0;
+  margin: 0;
+  text-align: right;
+  font-family: var(--trade-font-data);
+  font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
 
-.live-options-error {
-  color: var(--trade-negative-text, var(--trade-text-primary));
+.option-history-details a,
+.position-panel a,
+.position-panel abbr {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  font: 500 var(--trade-type-data-sm) var(--trade-font-sans);
 }
 
-.live-options-activity a,
-.live-options-error a {
+.position-panel a,
+.option-history-details a {
   color: var(--trade-accent-text);
-  text-decoration: underline;
+}
+
+.position-panel abbr {
+  padding: 0.125rem 0.5rem;
+  border-radius: var(--trade-radius-pill);
+  background: var(--trade-bg-raised);
+  color: var(--trade-text-secondary);
+  text-decoration: none;
+  cursor: help;
+}
+
+.position-panel .trade-button {
+  margin-top: 1rem;
+}
+
+.position-placeholder {
+  display: inline-block;
+  max-width: 100%;
+  width: 5rem;
+  height: 0.8125rem;
+  vertical-align: middle;
+}
+
+@media (max-width: 47.9375rem) {
+  .options-my-orders-heading {
+    flex-wrap: wrap;
+    gap: 0.375rem;
+  }
+
+  .options-my-orders .options-orders-table tr:not(.position-expansion) td {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.25rem;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .options-my-orders .options-order-identity :is(strong, small) {
+    white-space: normal;
+    text-align: center;
+  }
+
+  .options-my-orders .options-orders-table .options-order-actions {
+    flex-direction: row;
+  }
+
+  .position-table .position-row td::before {
+    font-family: var(--trade-font-sans);
+  }
+
+  .position-table tr:not(.position-expansion) td:nth-last-child(2),
+  .position-table .position-row td:last-child {
+    grid-column: 1 / -1;
+  }
+
+  .position-table .position-row td:last-child::before {
+    display: none;
+  }
+
+  .position-toggle { width: 100%; }
+
+  .position-indicative [role="tooltip"] {
+    left: auto;
+    right: -8vw;
+    transform: none;
+  }
+
+  .position-table .position-expansion {
+    display: block;
+    padding: 0;
+  }
+
+  .options-my-orders .position-table .position-expansion td {
+    display: block;
+  }
+
+  .position-panel {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.25rem;
+    padding: 1rem;
+  }
+
+  .position-panel dl div { padding-block: 0.4rem; }
+  .position-panel h3 { margin-bottom: 0.5rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .position-collapse, .position-toggle svg, :is(.position-info, .position-indicative) [role="tooltip"],
+  .options-orders-table tbody tr {
+    transition: none;
+  }
+
+  .position-placeholder { animation: none; }
 }
 
 @media (max-width: 850px) {

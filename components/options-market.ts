@@ -1,5 +1,6 @@
 import type { AssetPairId } from "./asset-pair-selector";
-import { formatFinancial } from "./financial-format";
+import { formatOptionsStrike, formatOptionsTokenAmount } from "./financial-format";
+import { OPTIONS_STRIKE_DECIMALS } from "./options-model";
 
 export const CURRENT_USER = "GBCX7Q2L-LUMIX";
 export const PROTOCOL_FEE_RATE = 0.003;
@@ -16,14 +17,15 @@ export type OptionSide = "call" | "put";
 export type OrderSide = "buy" | "sell";
 export type OrderStatus = "open" | "filled" | "cancelled";
 export type OrderIntent = "take" | "limit" | "counter";
-export type OrderExpiryId = "15m" | "1h" | "day";
+export type OrderExpiryId = "15m" | "1h" | "day" | "gtc";
+export type OptionTimeInForce = "gtc" | "fok" | "ioc";
+export const DEFAULT_OPTION_TIME_IN_FORCE = "gtc" satisfies OptionTimeInForce;
 
 export type MarketConfig = {
   id: AssetPairId;
   base: "XLM" | "BTC" | "ETH";
   quote: "USDC";
   currentPrice: number;
-  pricePrecision: number;
   strikePrecision: number;
   premiumPrecision: number;
   contractSize: number;
@@ -110,6 +112,7 @@ export type OrderDraft = {
   quantity: number;
   orderExpiryId: OrderExpiryId;
   intent: OrderIntent;
+  targetOrderId?: string;
   linkedOrderId?: string;
   closePositionId?: string;
 };
@@ -137,8 +140,7 @@ export const marketConfigs: Record<AssetPairId, MarketConfig> = {
     base: "XLM",
     quote: "USDC",
     currentPrice: 0.2502,
-    pricePrecision: 4,
-    strikePrecision: 4,
+    strikePrecision: OPTIONS_STRIKE_DECIMALS,
     premiumPrecision: 4,
     contractSize: 1,
     baseIv: 60.8,
@@ -149,8 +151,7 @@ export const marketConfigs: Record<AssetPairId, MarketConfig> = {
     base: "BTC",
     quote: "USDC",
     currentPrice: 112480.35,
-    pricePrecision: 2,
-    strikePrecision: 2,
+    strikePrecision: OPTIONS_STRIKE_DECIMALS,
     premiumPrecision: 2,
     contractSize: 1,
     baseIv: 54.6,
@@ -161,8 +162,7 @@ export const marketConfigs: Record<AssetPairId, MarketConfig> = {
     base: "ETH",
     quote: "USDC",
     currentPrice: 4325.80,
-    pricePrecision: 2,
-    strikePrecision: 2,
+    strikePrecision: OPTIONS_STRIKE_DECIMALS,
     premiumPrecision: 2,
     contractSize: 1,
     baseIv: 58.9,
@@ -177,7 +177,7 @@ export const walletBalances: Record<string, number> = {
   ETH: 1.72,
 };
 
-export const orderExpiryOptions: ReadonlyArray<{ id: OrderExpiryId; label: string; milliseconds: number }> = [
+export const orderExpiryOptions: ReadonlyArray<{ id: Exclude<OrderExpiryId, "gtc">; label: string; milliseconds: number }> = [
   { id: "15m", label: "15 min", milliseconds: 15 * 60 * 1000 },
   { id: "1h", label: "1 hour", milliseconds: 60 * 60 * 1000 },
   { id: "day", label: "End of day", milliseconds: 8 * 60 * 60 * 1000 },
@@ -198,15 +198,10 @@ function roundTo(value: number, precision: number) {
   return Math.round(value * factor) / factor;
 }
 
-export function formatNumber(value: number, precision: number) {
-  void precision;
-  return formatFinancial(value);
-}
-
 export function recommendedStrike(market: MarketConfig) {
-  return market.strikes.reduce((closest, strike) => (
-    Math.abs(strike - market.currentPrice) < Math.abs(closest - market.currentPrice) ? strike : closest
-  ));
+  if (!validateOptionStrike(market, market.currentPrice)) return market.currentPrice;
+  return market.strikes.reduce((closest, strike) =>
+    Math.abs(strike - market.currentPrice) < Math.abs(closest - market.currentPrice) ? strike : closest);
 }
 
 export function validateOptionStrike(market: MarketConfig, strike: number) {
@@ -214,7 +209,7 @@ export function validateOptionStrike(market: MarketConfig, strike: number) {
   const minimum = Math.min(...market.strikes);
   const maximum = Math.max(...market.strikes);
   if (strike < minimum || strike > maximum) {
-    return `Strike price must be between ${formatNumber(minimum, market.strikePrecision)} and ${formatNumber(maximum, market.strikePrecision)} ${market.quote}.`;
+    return `Strike price must be between ${formatOptionsStrike(minimum, market.base)} and ${formatOptionsStrike(maximum, market.base)} ${market.quote}.`;
   }
   const scale = 10 ** market.strikePrecision;
   const rounded = Math.round(strike * scale) / scale;
@@ -284,11 +279,13 @@ export function matchesContract(order: OptionOrder, draft: Pick<OrderDraft, "pai
 export function availableOrdersForAction(
   orders: OptionOrder[],
   contract: Pick<OrderDraft, "pairId" | "optionSide" | "strike" | "expirationId" | "orderSide">,
+  { includeOwn = false, now = Date.now() } = {},
 ) {
   const restingSide: OrderSide = contract.orderSide === "buy" ? "sell" : "buy";
   return orders
-    .filter((order) => isOrderActive(order)
-      && order.owner !== CURRENT_USER
+    .filter((order) => isOrderActive(order, now)
+      && Number.isFinite(order.limitPremium) && order.limitPremium > 0
+      && (includeOwn || order.owner !== CURRENT_USER)
       && order.orderSide === restingSide
       && matchesContract(order, contract))
     .sort((left, right) => {
@@ -541,7 +538,7 @@ export function createInitialMarketState(): OptionsMarketState {
     }],
     notifications: [{
       id: "notification-seed-1",
-      message: `${shortenAddress(incomingCounter.owner)} proposed ${formatNumber(incomingCounter.limitPremium, xlm.premiumPrecision)} USDC for 2 XLM Calls.`,
+      message: `${shortenAddress(incomingCounter.owner)} proposed ${formatOptionsTokenAmount(incomingCounter.limitPremium, xlm.quote)} USDC for 2 XLM Calls.`,
       createdAt: incomingCounter.createdAt,
     }],
     sequence,
@@ -549,9 +546,10 @@ export function createInitialMarketState(): OptionsMarketState {
 }
 
 function orderExpiryTimestamp(orderExpiryId: OrderExpiryId, optionExpiration: number, now: number) {
+  const tradingCutoff = optionExpiration - 60 * 60 * 1000;
+  if (orderExpiryId === "gtc") return tradingCutoff;
   const option = orderExpiryOptions.find((item) => item.id === orderExpiryId) ?? orderExpiryOptions[0];
   const requested = now + option.milliseconds;
-  const tradingCutoff = optionExpiration - 60 * 60 * 1000;
   return Math.min(requested, tradingCutoff);
 }
 
@@ -573,7 +571,7 @@ export function suggestionForOrder(orders: OptionOrder[], order: OptionOrder): M
     .filter((candidate) => candidate.limitPremium === first.limitPremium)
     .reduce((sum, candidate) => sum + candidate.remainingQuantity, 0);
   const market = marketConfigs[order.pairId];
-  const premium = formatNumber(first.limitPremium, market.premiumPrecision);
+  const premium = formatOptionsTokenAmount(first.limitPremium, market.quote);
   return {
     premium: first.limitPremium,
     availableQuantity,
@@ -637,12 +635,18 @@ export function submitOptionOrder(
       ok: false,
       filledQuantity: 0,
       remainingQuantity: quantity,
-      message: `Insufficient ${reservation.asset} ${noun}. ${formatNumber(available, market.pricePrecision)} ${reservation.asset} remains after open-order reservations.`,
+      message: `Insufficient ${reservation.asset} ${noun}. ${formatOptionsTokenAmount(available, reservation.asset)} ${reservation.asset} remains after open-order reservations.`,
     };
   }
 
-  let orders = state.orders.map((order) => ({ ...order }));
-  const candidates = matchingOrdersAtPremium(orders, draft, draft.limitPremium);
+  const compatible = matchingOrdersAtPremium(state.orders, draft, draft.limitPremium);
+  const candidates = draft.targetOrderId ? compatible.filter(order =>
+    order.id === draft.targetOrderId && order.remainingQuantity === quantity && order.limitPremium === draft.limitPremium
+  ) : compatible;
+  if (draft.targetOrderId && candidates.length === 0) {
+    return { state, ok: false, filledQuantity: 0, remainingQuantity: quantity, message: "The selected order is no longer available at these terms." };
+  }
+  const orders = state.orders.map((order) => ({ ...order }));
   const fills: OptionFill[] = [];
   const positions: OptionPosition[] = [];
   let sequence = state.sequence + 1;
@@ -696,7 +700,7 @@ export function submitOptionOrder(
   }
 
   taker.status = taker.remainingQuantity === 0 ? "filled" : "open";
-  orders = [...orders, taker];
+  orders.push(taker);
   const filledQuantity = fills.reduce((sum, fill) => sum + fill.quantity, 0);
   const weightedPremium = fills.reduce((sum, fill) => sum + fill.premium * fill.quantity, 0);
   const suggestion = taker.remainingQuantity > 0 ? suggestionForOrder(orders, taker) : undefined;
@@ -712,8 +716,8 @@ export function submitOptionOrder(
   notifications.unshift({
     id: `notification-${sequence++}`,
     message: filledQuantity > 0
-      ? `${filledQuantity} ${filledQuantity === 1 ? "contract" : "contracts"} matched automatically at ${formatNumber(weightedPremium / filledQuantity, market.premiumPrecision)} ${market.quote}.`
-      : `Your ${draft.orderSide} order is open at ${formatNumber(draft.limitPremium, market.premiumPrecision)} ${market.quote}.`,
+      ? `${filledQuantity} ${filledQuantity === 1 ? "contract" : "contracts"} matched automatically at ${formatOptionsTokenAmount(weightedPremium / filledQuantity, market.quote)} ${market.quote}.`
+      : `Your ${draft.orderSide} order is open at ${formatOptionsTokenAmount(draft.limitPremium, market.quote)} ${market.quote}.`,
     createdAt: now,
   });
 
@@ -835,7 +839,7 @@ export function closeOptionPosition(
       positions,
       notifications: [{
         id: `notification-${sequence++}`,
-        message: `${quantity} ${market.base} ${position.optionSide === "call" ? "Call" : "Put"} ${action} at ${formatNumber(averagePremium, market.premiumPrecision)} ${market.quote}.`,
+        message: `${formatOptionsTokenAmount(quantity * market.contractSize, market.base)} ${market.base} ${position.optionSide === "call" ? "Call" : "Put"} ${action} at ${formatOptionsTokenAmount(averagePremium, market.quote)} ${market.quote}.`,
         createdAt: now,
       }, ...state.notifications],
       sequence,
@@ -844,7 +848,7 @@ export function closeOptionPosition(
     filledQuantity: quantity,
     remainingQuantity: 0,
     averagePremium,
-    message: `Closed ${quantity} ${quantity === 1 ? "option" : "options"} at ${formatNumber(averagePremium, market.premiumPrecision)} ${market.quote}.`,
+    message: `Closed ${quantity} ${quantity === 1 ? "option" : "options"} at ${formatOptionsTokenAmount(averagePremium, market.quote)} ${market.quote}.`,
   };
 }
 

@@ -1,9 +1,17 @@
 import type { Metadata } from "next";
+import localFont from "next/font/local";
 import Script from "next/script";
-import "@fontsource-variable/inter";
 import "./globals.css";
 import { AppRouteTracker } from "../components/app-navigation";
 import { AppProviders } from "../components/wallet-provider";
+
+const inter = localFont({
+  src: "../node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2",
+  weight: "100 900",
+  display: "swap",
+  variable: "--lumix-inter",
+  adjustFontFallback: false,
+});
 
 export const metadata: Metadata = {
   title: "Spot | Lumix",
@@ -23,7 +31,7 @@ const themeInitScript = `(function(){var t="dark";try{var s=localStorage.getItem
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" data-theme="dark" suppressHydrationWarning>
+    <html lang="en" className={inter.variable} data-theme="dark" suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>

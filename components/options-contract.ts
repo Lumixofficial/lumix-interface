@@ -4,50 +4,10 @@ import {
 } from "@stellar/stellar-sdk";
 import { STELLAR_NETWORKS, type StellarNetworkId } from "./stellar-network";
 
-const TOKEN_SCALE = BigInt(10_000_000);
-const PRICE_SCALE = BigInt(100_000_000_000_000);
-const MAX_AMOUNT = (BigInt(1) << BigInt(127)) - BigInt(1);
-const TX_LIFETIME = 90;
-export const OPTIONS_PAGE_SIZE = 30;
+import { OPTIONS_PAGE_SIZE, PRICE_SCALE, type LedgerOrder, type LedgerPosition,
+  type OptionTerms, type OptionsDeployment, type OptionsMarket, type OptionsPair, type TestnetOptionsPair } from "./options-model";
 
-export type Side = "Buy" | "Sell";
-export type Kind = "Call" | "Put";
-export type OptionTerms = {
-  expiry: number;
-  kind: Kind;
-  side: Side;
-  amount: bigint;
-  strike: bigint;
-  premium: bigint;
-};
-export type LedgerOrder = OptionTerms & {
-  id: number;
-  trader: string;
-  status: "Open" | "Matched" | "Cancelled";
-  escrowed: bigint;
-};
-export type LedgerPosition = Omit<OptionTerms, "side"> & {
-  id: number;
-  buyer: string;
-  seller: string;
-  status: "Open" | "Settled";
-  buyerPayout: bigint;
-  sellerPayout: bigint;
-  settlementPrice: bigint;
-};
-export type OptionsMarket = {
-  now: number;
-  paused: boolean;
-  oracle: string;
-  chainlink: boolean;
-  canMatch: boolean;
-  activePair: boolean;
-  expiries: number[];
-  orders: LedgerOrder[];
-  positions: LedgerPosition[];
-  hasMore: boolean;
-};
-export type OptionsDeployment = { contractId: string; expiries: number[] };
+const TX_LIFETIME = 90;
 export type OptionsCall = { contractId: string; method: string; args: xdr.ScVal[] };
 type Round = { id: bigint; timestamp: number };
 type Raw = Record<string, unknown>;
@@ -67,52 +27,10 @@ export function optionsAssets(network: StellarNetworkId) {
   };
 }
 
-export function parseOptionsAmount(input: string, decimals: 7 | 14, label: string) {
-  const match = /^(\d+)(?:\.(\d+))?$/.exec(input.trim());
-  if (!match || (match[2]?.length ?? 0) > decimals || match[1].length > 39) {
-    throw new Error(label + " must have at most " + decimals + " decimal places.");
-  }
-  const scale = decimals === 7 ? TOKEN_SCALE : PRICE_SCALE;
-  const value = BigInt(match[1]) * scale + BigInt((match[2] ?? "").padEnd(decimals, "0"));
-  if (value <= BigInt(0) || value > MAX_AMOUNT) throw new Error(label + " must be a positive amount in range.");
-  return value;
-}
-
-export function formatOptionsAmount(value: bigint, decimals: 7 | 14 = 7) {
-  const scale = decimals === 7 ? TOKEN_SCALE : PRICE_SCALE;
-  const whole = value / scale;
-  const fraction = (value % scale).toString().padStart(decimals, "0").replace(/0+$/, "");
-  return fraction ? whole + "." + fraction : String(whole);
-}
-
-export function optionEscrow(terms: OptionTerms) {
-  if (terms.side === "Buy") return { amount: terms.premium, asset: "USDC" };
-  if (terms.kind === "Call") return { amount: terms.amount, asset: "XLM" };
-  const product = terms.amount * terms.strike;
-  if (product > MAX_AMOUNT) throw new Error("The size and strike exceed the contract's collateral limit.");
-  return { amount: (product + PRICE_SCALE - BigInt(1)) / PRICE_SCALE, asset: "USDC" };
-}
-
-export function parseOptionsExpiry(input: string) {
-  const normalized = input.trim().replace(" ", "T");
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(normalized)) return undefined;
-  const value = Date.parse(normalized + "Z");
-  if (!Number.isFinite(value) || new Date(value).toISOString().slice(0, 19) !== normalized) return undefined;
-  return value / 1000;
-}
-
-export function compatibleOrders(first: LedgerOrder, second: LedgerOrder, now: number) {
-  if (first.status !== "Open" || second.status !== "Open" || first.side === second.side
-    || first.trader === second.trader || first.expiry <= now || first.expiry !== second.expiry
-    || first.kind !== second.kind || first.amount !== second.amount || first.strike !== second.strike) return false;
-  const [buy, sell] = first.side === "Buy" ? [first, second] : [second, first];
-  return buy.premium >= sell.premium;
-}
-
 export function createOptionCall(
   contractId: string, network: StellarNetworkId, trader: string, terms: OptionTerms,
+  { base, quote }: OptionsPair = optionsAssets(network),
 ): OptionsCall {
-  const { base, quote } = optionsAssets(network);
   const request = {
     amount: i128(terms.amount), base: address(base), expiry: u64(terms.expiry),
     kind: contractEnum(terms.kind), premium: i128(terms.premium), quote: address(quote),
@@ -139,8 +57,42 @@ export function optionsLedgerKey(contractId: string, key: xdr.ScVal, instance = 
   }));
 }
 
+const servers = new Map<StellarNetworkId, rpc.Server>();
+const pendingReads = new WeakMap<rpc.Server, Map<string, Promise<unknown>>>();
+const verifiedServers = new WeakSet<rpc.Server>();
+
 export function optionsRpc(network: StellarNetworkId) {
-  return new rpc.Server(STELLAR_NETWORKS[network].sorobanRpcUrl, { timeout: 12_000 });
+  let server = servers.get(network);
+  if (!server) {
+    server = new rpc.Server(STELLAR_NETWORKS[network].sorobanRpcUrl, { timeout: 12_000 });
+    servers.set(network, server);
+  }
+  return server;
+}
+
+function shareRead<T>(server: rpc.Server, key: string, read: () => Promise<T>): Promise<T> {
+  let reads = pendingReads.get(server);
+  if (!reads) pendingReads.set(server, reads = new Map());
+  const pending = reads.get(key);
+  if (pending) return pending as Promise<T>;
+  const request = read().finally(() => reads.delete(key));
+  reads.set(key, request);
+  return request;
+}
+
+function readEntries(server: rpc.Server, keys: xdr.LedgerKey[]) {
+  const key = keys.map(value => value.toXDR("base64")).join(",");
+  return shareRead(server, "entries:" + key, () => server.getLedgerEntries(...keys));
+}
+
+function readOptionsHealth(server: rpc.Server) {
+  return shareRead(server, "health", () => server.getHealth() as Promise<rpc.Api.GetHealthResponse & { latestLedgerCloseTime?: string }>);
+}
+
+export async function readOptionsLedgerTime(server: rpc.Server) {
+  const { latestLedgerCloseTime } = await readOptionsHealth(server);
+  // Older providers omit close time from getHealth.
+  return requireNumber(latestLedgerCloseTime ?? await shareRead(server, "latest", async () => (await server._getLatestLedger()).closeTime));
 }
 
 async function checkNetwork(server: rpc.Server, network: StellarNetworkId) {
@@ -149,15 +101,22 @@ async function checkNetwork(server: rpc.Server, network: StellarNetworkId) {
   }
 }
 
-async function instanceData(server: rpc.Server, contractId: string) {
+function instanceKey(contractId: string) {
   if (!StrKey.isValidContract(contractId)) throw new Error("The configured Options contract ID is invalid.");
-  const key = optionsLedgerKey(contractId, xdr.ScVal.scvVoid(), true);
-  const { entries } = await server.getLedgerEntries(key);
-  const data = entries[0]?.val;
-  const value = data?.type === "contractData" ? data.contractData.val : undefined;
+  return optionsLedgerKey(contractId, xdr.ScVal.scvVoid(), true);
+}
+
+function decodeInstance(value?: xdr.ScVal) {
   const instance = value?.type === "scvContractInstance" ? value.instance : undefined;
   if (!instance) throw new Error("The contract could not be found on this Stellar network.");
-  return new Map((instance.storage ?? []).map(entry => [entry.key.toXDR("base64"), scValToNative(entry.val)]));
+  return instance.storage ?? [];
+}
+
+async function instanceData(server: rpc.Server, contractId: string) {
+  const { entries } = await readEntries(server, [instanceKey(contractId)]);
+  const value = entries[0]?.val;
+  return new Map(decodeInstance(value?.type === "contractData" ? value.contractData.val : undefined)
+    .map(entry => [entry.key.toXDR("base64"), scValToNative(entry.val)]));
 }
 
 function optionInstanceValue(data: Awaited<ReturnType<typeof instanceData>>, tag: string, ...fields: xdr.ScVal[]) {
@@ -208,12 +167,20 @@ function orderOf(record: Raw): LedgerOrder {
     ...termsOf(record), id: requireNumber(record.id), trader: optionAddress(record.trader),
     side: optionTag(record.side, ["Buy", "Sell"]), status: optionTag(record.status, ["Open", "Matched", "Cancelled"]),
     escrowed: requireInteger(record.escrowed),
+    positionId: record.position_id == null ? undefined : requireNumber(record.position_id),
   };
 }
 
-function positionOf(record: Raw): LedgerPosition {
+export async function readOptionsOrder(server: rpc.Server, contractId: string, pair: OptionsPair, id: number) {
+  const [record] = await getValues(server, [optionsLedgerKey(contractId, contractEnum("Order", u32(id)))]);
+  const order = record as Raw | undefined;
+  return order && isPair(order, pair) ? orderOf(order) : undefined;
+}
+
+function positionOf(record: Raw, matchLedger?: number): LedgerPosition {
   return {
     ...termsOf(record), id: requireNumber(record.id),
+    collateral: requireInteger(record.collateral), matchLedger,
     buyer: optionAddress(record.buyer), seller: optionAddress(record.seller),
     status: optionTag(record.status, ["Open", "Settled"]),
     buyerPayout: requireInteger(record.buyer_payout), sellerPayout: requireInteger(record.seller_payout),
@@ -221,14 +188,17 @@ function positionOf(record: Raw): LedgerPosition {
   };
 }
 
-async function getValues(server: rpc.Server, keys: xdr.LedgerKey[]) {
+async function getValues(server: rpc.Server, keys: xdr.LedgerKey[], signal?: AbortSignal, modified?: Map<string, number>) {
   const values = new Map<string, unknown>();
   for (let start = 0; start < keys.length; start += 60) {
-    const { entries } = await server.getLedgerEntries(...keys.slice(start, start + 60));
+    signal?.throwIfAborted();
+    const { entries } = await readEntries(server, keys.slice(start, start + 60));
     for (const entry of entries) {
       if (entry.val.type !== "contractData") continue;
       const value = entry.val.contractData.val;
-      values.set(entry.key.toXDR("base64"), scValToNative(value));
+      const key = entry.key.toXDR("base64");
+      if (entry.lastModifiedLedgerSeq !== undefined) modified?.set(key, entry.lastModifiedLedgerSeq);
+      values.set(key, scValToNative(value));
     }
   }
   return keys.map(key => values.get(key.toXDR("base64")));
@@ -238,62 +208,120 @@ function seriesKey(contractId: string, assets: ReturnType<typeof optionsAssets>,
   return optionsLedgerKey(contractId, contractEnum("Expiry", address(assets.base), address(assets.quote), u64(expiry)));
 }
 
-export async function discoverOptionsExpiries(server: rpc.Server, contractId: string, network: StellarNetworkId) {
+export function discoverOptionsExpiries(server: rpc.Server, contractId: string, network: StellarNetworkId, afterLedger = 0) {
+  return shareRead(server, `expiry-events:${contractId}:${afterLedger}`, () => readExpiryEvents(server, contractId, network, afterLedger));
+}
+
+async function readExpiryEvents(server: rpc.Server, contractId: string, network: StellarNetworkId, afterLedger: number) {
   const assets = optionsAssets(network);
-  const { oldestLedger, latestLedger } = await server.getHealth();
+  const { oldestLedger, latestLedger } = await readOptionsHealth(server);
+  if (afterLedger >= latestLedger) return { expiries: [], lastLedger: afterLedger };
   const filters = [{ type: "contract" as const, contractIds: [contractId], topics: [[symbol("expiry_updated").toXDR("base64")]] }];
-  let cursor: string | undefined;
+  const request = { filters, startLedger: Math.max(oldestLedger, afterLedger + 1), limit: 100 };
+  let response = await server.getEvents(request).catch(async (error: unknown) => {
+    // The rolling retention window can advance between getHealth and getEvents.
+    const message = (error as { message?: unknown } | null)?.message;
+    if (typeof message !== "string" || !message.includes("startLedger must be within the ledger range")) throw error;
+    const health = await readOptionsHealth(server);
+    return server.getEvents({ ...request, startLedger: Math.max(Math.min(health.oldestLedger + 2, health.latestLedger), request.startLedger) });
+  });
   const expiries = new Set<number>();
-  for (let page = 0; page < 4; page++) {
-    const response: rpc.Api.GetEventsResponse = await server.getEvents(cursor
-      ? { filters, cursor, limit: 100 }
-      : { filters, startLedger: Math.max(oldestLedger, latestLedger - 10_000), limit: 100 });
+  for (;;) {
     for (const event of response.events) {
       const data = scValToNative(event.value) as Raw;
       if (isPair(data, assets) && data.enabled === true) expiries.add(requireNumber(data.expiry));
     }
-    if (response.events.length < 100 || !response.cursor || cursor === response.cursor) break;
-    cursor = response.cursor;
+    const cursor = response.cursor;
+    if (!cursor) break;
+    // RPC encodes the ledger in the high 32 bits of the cursor's TOID.
+    // Even an empty page can leave ledgers to scan.
+    const [toid, eventIndex] = cursor.split("-");
+    if (/^\d+$/.test(toid) && Number(BigInt(toid) >> BigInt(32)) >= latestLedger && eventIndex === "4294967295") break;
+    response = await server.getEvents({ filters, cursor, limit: 100 });
+    if (response.cursor === cursor) break;
   }
-  return [...expiries];
+  return { expiries: [...expiries], lastLedger: latestLedger };
 }
 
-export async function readOptionsMarket(
-  server: rpc.Server, network: StellarNetworkId, deployment: OptionsDeployment, account?: string, depth = OPTIONS_PAGE_SIZE,
-): Promise<OptionsMarket> {
-  const { contractId } = deployment;
-  const [data, latest] = await Promise.all([
-    instanceData(server, contractId),
-    // Read the close time without decoding the protocol-versioned ledger header.
-    server._getLatestLedger(),
-    checkNetwork(server, network),
+export async function readOptionsMarketConfig(server: rpc.Server, network: StellarNetworkId, contractId: string,
+  assets: OptionsPair = optionsAssets(network),
+) {
+  const instance = instanceKey(contractId);
+  const pair = optionsLedgerKey(contractId, contractEnum("Pair", address(assets.base), address(assets.quote)));
+  const [{ entries }] = await Promise.all([
+    readEntries(server, [instance, pair]),
+    verifyOptionsNetwork(server, network),
   ]);
+  const find = (key: xdr.LedgerKey) => {
+    const value = entries.find(entry => entry.key.toXDR("base64") === key.toXDR("base64"))?.val;
+    return value?.type === "contractData" ? value.contractData.val : undefined;
+  };
+  const storage = decodeInstance(find(instance));
+  const data = new Map(storage.map(entry => [entry.key.toXDR("base64"), scValToNative(entry.val)]));
   const settings = optionInstanceValue(data, "Config") as Raw | undefined;
   if (!settings || typeof settings.paused !== "boolean" || typeof settings.oracle !== "string" || !StrKey.isValidContract(settings.oracle)) {
     throw new Error("This contract does not expose the current Lumix Options interface.");
   }
-  const assets = optionsAssets(network);
-  const now = requireNumber(latest.closeTime);
-  const orderCount = requireNumber(optionInstanceValue(data, "NextOrder") ?? 0);
-  const positionCount = requireNumber(optionInstanceValue(data, "NextPosition") ?? 0);
+  const matchers = typeof settings.admin === "string" ? [settings.admin] : [];
+  for (const entry of storage) {
+    if (entry.val.type !== "scvBool" || !entry.val.b) continue;
+    const key = scValToNative(entry.key);
+    if (Array.isArray(key) && key[0] === "Keeper" && typeof key[1] === "string") matchers.push(key[1]);
+  }
+  const pairValue = find(pair);
+  return {
+    oracle: settings.oracle, paused: settings.paused, activePair: pairValue?.type === "scvBool" && pairValue.b,
+    chainlink: optionInstanceValue(data, "ChainlinkEnabled") === true, matchers,
+    orderCount: requireNumber(optionInstanceValue(data, "NextOrder") ?? 0),
+    positionCount: requireNumber(optionInstanceValue(data, "NextPosition") ?? 0),
+  };
+}
+
+export async function readOptionsMarket(
+  server: rpc.Server, network: StellarNetworkId, deployment: OptionsDeployment,
+  config: ReturnType<typeof readOptionsMarketConfig>, discovery: Promise<number[]>, depth = OPTIONS_PAGE_SIZE, signal?: AbortSignal,
+  selection?: TestnetOptionsPair, previousOrders: LedgerOrder[] = [],
+): Promise<OptionsMarket> {
+  const { contractId } = deployment;
+  const [{ orderCount, positionCount, ...settings }, now, discovered] = await Promise.all([
+    config, readOptionsLedgerTime(server), discovery,
+  ]);
+  const assets = selection ?? optionsAssets(network);
+  const candidates = selection ? [] : [...new Set([...deployment.expiries, ...discovered])].filter(expiry => expiry > now);
   const recordKeys = (tag: string, count: number) => Array.from({ length: Math.min(count, depth) },
     (_, i) => optionsLedgerKey(contractId, contractEnum(tag, u32(count - i))));
-  const orderKeys = recordKeys("Order", orderCount);
+  // A resting order can outlive any number of history pages. Recheck every open
+  // order, but reuse terminal records from this pair's previous snapshot.
+  const closed = previousOrders.filter(order => order.status !== "Open" && order.id <= orderCount);
+  const closedIds = new Set(closed.map(order => order.id));
+  const orderKeys = [];
+  const oldest = selection ? 1 : Math.max(1, orderCount - depth + 1);
+  for (let id = orderCount; id >= oldest; id--) {
+    if (!closedIds.has(id)) orderKeys.push(optionsLedgerKey(contractId, contractEnum("Order", u32(id))));
+  }
   const positionKeys = recordKeys("Position", positionCount);
-  const [records, [pairEnabled]] = await Promise.all([
-    getValues(server, [...orderKeys, ...positionKeys]),
-    getValues(server, [optionsLedgerKey(contractId, contractEnum("Pair", address(assets.base), address(assets.quote)))]),
-  ]);
+  const recordCount = orderKeys.length + positionKeys.length;
+  const modified = new Map<string, number>();
+  const records = await getValues(server, [
+    ...orderKeys, ...positionKeys, ...candidates.map(expiry => seriesKey(contractId, assets, expiry)),
+  ], signal, modified);
   const orders = (records.slice(0, orderKeys.length) as (Raw | undefined)[]).filter((entry): entry is Raw => isPair(entry, assets)).map(orderOf);
-  const positions = (records.slice(orderKeys.length) as (Raw | undefined)[]).filter((entry): entry is Raw => isPair(entry, assets)).map(positionOf);
-  const candidates = [...new Set([...deployment.expiries, ...orders.map(order => order.expiry)])].filter(expiry => expiry > now);
-  const supported = await getValues(server, candidates.map(expiry => seriesKey(contractId, assets, expiry)));
+  if (closed.length) orders.push(...closed);
+  orders.sort((a, b) => b.id - a.id);
+  const positions = positionKeys.flatMap((key, index) => {
+    const entry = records[orderKeys.length + index] as Raw | undefined;
+    if (!entry || !isPair(entry, assets)) return [];
+    // Open positions are written once at match. Settlement overwrites that ledger.
+    return [positionOf(entry, modified.get(key.toXDR("base64")))];
+  });
+  const fromOrders = selection ? [] :
+    [...new Set(orders.map(order => order.expiry))].filter(expiry => expiry > now && !candidates.includes(expiry));
+  const supported = await getValues(server, fromOrders.map(expiry => seriesKey(contractId, assets, expiry)), signal);
   return {
-    now, oracle: settings.oracle, paused: settings.paused, activePair: pairEnabled === true,
-    chainlink: optionInstanceValue(data, "ChainlinkEnabled") === true,
-    canMatch: Boolean(account && (settings.admin === account || optionInstanceValue(data, "Keeper", address(account)) === true)),
-    expiries: candidates.filter((_, i) => supported[i] === true).sort((a, b) => a - b),
-    orders, positions, hasMore: orderCount > depth || positionCount > depth,
+    ...settings, now,
+    expiries: selection ? selection.expiries.filter(expiry => expiry > now) : [...candidates.filter((_, i) => records[recordCount + i] === true),
+      ...fromOrders.filter((_, i) => supported[i] === true)].sort((a, b) => a - b),
+    orders, positions, hasMore: (!selection && orderCount > depth) || positionCount > depth,
   };
 }
 
@@ -319,15 +347,60 @@ async function simulateView(server: rpc.Server, network: StellarNetworkId, call:
   return scValToNative(result.result.retval);
 }
 
-export async function readOptionsReferencePrice(server: rpc.Server, network: StellarNetworkId, market: OptionsMarket) {
+export function verifyOptionsNetwork(server: rpc.Server, network: StellarNetworkId) {
+  return shareRead(server, "network:" + network, async () => {
+    if (verifiedServers.has(server)) return;
+    await checkNetwork(server, network);
+    verifiedServers.add(server);
+  });
+}
+
+export async function readOptionsSupport(server: rpc.Server, network: StellarNetworkId, contractId: string,
+  { base, quote }: OptionsPair, expiry?: number,
+) {
+  const method = expiry === undefined ? "is_pair_supported" : "is_expiry_supported";
+  const args = [address(base), address(quote)];
+  if (expiry !== undefined) args.push(u64(expiry));
+  const result = await shareRead(server, `${contractId}:${method}:${base}:${quote}:${expiry ?? ""}`,
+    () => simulateView(server, network, { contractId, method, args }));
+  if (typeof result !== "boolean") throw new Error(`Invalid ${method} result from Stellar.`);
+  return result;
+}
+
+export function readPositionMatch(server: rpc.Server, contractId: string, id: number, ledger: number) {
+  return shareRead(server, `match:${contractId}:${id}:${ledger}`, async () => {
+    const page = await server.getEvents({
+      startLedger: ledger, endLedger: ledger + 1,
+      filters: [{ type: "contract", contractIds: [contractId], topics: [[symbol("orders_matched").toXDR("base64")]] }],
+      limit: 100,
+    });
+    return page.events.find(event => event.inSuccessfulContractCall !== false && event.contractId?.contractId() === contractId &&
+      scValToNative(event.topic[0]) === "orders_matched" && scValToNative(event.value)?.position_id === id)?.txHash;
+  });
+}
+
+export function readOptionsReferencePrice(server: rpc.Server, network: StellarNetworkId, market: Pick<OptionsMarket, "chainlink" | "oracle">,
+  assets: OptionsPair = optionsAssets(network),
+) {
+  return shareRead(server, `chainlink:${market.oracle}:${assets.base}:${assets.quote}`, () => readChainlinkPrice(server, network, market, assets));
+}
+
+async function readChainlinkPrice(server: rpc.Server, network: StellarNetworkId, market: Pick<OptionsMarket, "chainlink" | "oracle">, assets: OptionsPair) {
   if (!market.chainlink) return undefined;
-  const assets = optionsAssets(network);
-  const prices = await Promise.all([assets.base, assets.quote].map(async asset => {
-    const observation = await simulateView(server, network, { contractId: market.oracle, method: "chainlink_latest", args: [address(asset)] }) as Raw;
-    return requireInteger(observation.price);
-  }));
-  if (prices.some(price => price <= BigInt(0))) return undefined;
-  return prices[0] * PRICE_SCALE / prices[1];
+  const [config, ...prices] = await Promise.all([
+    instanceData(server, market.oracle).then(data => optionInstanceValue(data, "Config") as Raw).catch(() => undefined),
+    ...[assets.base, assets.quote].map(async asset => {
+      const observation = await simulateView(server, network, { contractId: market.oracle, method: "chainlink_latest", args: [address(asset)] }) as Raw;
+      return { price: requireInteger(observation.price), time: requireNumber(observation.timestamp) };
+    }),
+  ]);
+  if (prices.some(({ price }) => price <= BigInt(0))) return undefined;
+  const maxAge = config?.on_hours === false ? config.off_hours_max_age : config?.max_age;
+  return {
+    value: prices[0].price * PRICE_SCALE / prices[1].price,
+    oldest: Math.min(prices[0].time, prices[1].time), newest: Math.max(prices[0].time, prices[1].time),
+    maxAge: config?.paused === false && maxAge !== undefined ? requireNumber(maxAge) : 0,
+  };
 }
 
 export async function findOptionsExpiryRound(
@@ -354,14 +427,28 @@ export async function findOptionsExpiryRound(
   return cutoff.id;
 }
 
+// With no captures to submit, verify that the exact expiry price is readable.
+// Otherwise the round search below verifies both captures can be prepared.
+export async function checkOptionsSettlement(
+  server: rpc.Server, deployment: OptionsDeployment, market: OptionsMarket, position: LedgerPosition, pair: OptionsPair,
+) {
+  const calls = await optionsSettlementCalls(server, "testnet", deployment, market, position, pair);
+  if (calls.length > 1) return;
+  const price = await simulateView(server, "testnet", {
+    contractId: deployment.contractId, method: "get_settlement",
+    args: [address(pair.base), address(pair.quote), u64(position.expiry)],
+  });
+  if (!requireInteger(price)) throw new Error("Missing expiry price.");
+}
+
 export async function optionsSettlementCalls(
   server: rpc.Server, network: StellarNetworkId, deployment: OptionsDeployment, market: OptionsMarket, position: LedgerPosition,
+  { base, quote }: OptionsPair = optionsAssets(network),
 ): Promise<OptionsCall[]> {
   if (position.status !== "Open" || position.expiry > market.now) throw new Error("The position is not ready to settle.");
   const settle = { contractId: deployment.contractId, method: "settle", args: [u32(position.id)] };
   if (!market.chainlink) return [settle];
   const oracle = market.oracle;
-  const { base, quote } = optionsAssets(network);
   const assets = [base, quote];
   const captures = await getValues(server, assets.map(asset => optionsLedgerKey(oracle, contractEnum("ChainlinkAt", address(asset), u64(position.expiry)))));
   if (captures.every(value => value !== undefined)) return [settle];
@@ -436,7 +523,19 @@ export async function submitOptionsCall(
   while (true) {
     // Confirmation only needs status, independent of the ledger-meta XDR version.
     const result = await server._getTransaction(hash).catch(() => undefined);
-    if (result?.status === rpc.Api.GetTransactionStatus.SUCCESS) return { hash };
+    if (result?.status === rpc.Api.GetTransactionStatus.SUCCESS) {
+      let id: number | undefined;
+      if (result.resultMetaXdr && (call.method === "create_order" || call.method === "match_orders")) {
+        try {
+          const meta = xdr.TransactionMeta.fromXDR(result.resultMetaXdr, "base64");
+          if (meta.type === "v3" || meta.type === "v4") {
+            const value = meta.value.sorobanMeta?.returnValue;
+            if (value?.type === "scvU32") id = value.u32;
+          }
+        } catch { /* The confirmation is valid even if the RPC metadata cannot be decoded. */ }
+      }
+      return { hash, id };
+    }
     if (result?.status === rpc.Api.GetTransactionStatus.FAILED) throw new Error("The transaction was included on Stellar but failed.");
     if (Date.now() > expiresAt + 5_000) {
       throw new Error("Confirmation was unavailable. Check this transaction on Stellar before retrying.");

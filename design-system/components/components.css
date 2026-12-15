@@ -558,6 +558,32 @@
 .trade-alert--warning .trade-alert-mark { color: var(--trade-warning); }
 .trade-alert--error .trade-alert-mark { color: var(--trade-negative); }
 
+.trade-inline-status {
+  margin: 0;
+  padding: var(--trade-space-2) var(--trade-space-3);
+  border: 1px solid var(--trade-negative-border);
+  border-radius: var(--trade-radius-control);
+  background: var(--trade-negative-tint);
+  color: var(--trade-negative);
+  font-size: var(--trade-type-caption-size);
+}
+
+.trade-inline-status[data-tone="warning"] {
+  border-color: var(--trade-warning-border);
+  background: var(--trade-warning-tint);
+  color: var(--trade-warning);
+}
+
+.trade-inline-status[data-tone="success"] {
+  border-color: var(--trade-positive-border);
+  background: var(--trade-positive-tint);
+  color: var(--trade-positive);
+}
+
+.trade-inline-status strong { display: block; font-weight: 600; }
+.trade-inline-status p { margin: var(--trade-space-1) 0 0; color: inherit; line-height: 1.5; }
+.trade-inline-status a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+
 /* Metrics and data */
 .trade-metric-grid {
   display: grid;

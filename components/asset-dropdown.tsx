@@ -12,7 +12,7 @@ export function AssetDropdown<Value extends string>({
   id?: string;
   label: string;
   value: Value;
-  options: readonly { value: Value; label: string; content: ReactNode }[];
+  options: readonly { value: Value; label: string; content: ReactNode; disabled?: boolean }[];
   selectedContent: ReactNode;
   onChange: (value: Value) => void;
   disabled?: boolean;
@@ -22,12 +22,13 @@ export function AssetDropdown<Value extends string>({
   optionHeight?: number;
 }) {
   const listboxId = useId();
-  const selectedIndex = Math.max(0, options.findIndex((option) => option.value === value));
+  const selectedIndex = options.findIndex((option) => option.value === value);
+  const selectedLabel = options[selectedIndex]?.label;
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [open, setOpen] = useState(false);
-  const [activeIndex, setActiveIndex] = useState(selectedIndex);
+  const [activeIndex, setActiveIndex] = useState(Math.max(0, selectedIndex));
   const [menuStyle, setMenuStyle] = useState<CSSProperties>();
 
   const updateMenuPosition = useCallback(() => {
@@ -60,24 +61,17 @@ export function AssetDropdown<Value extends string>({
       if (!(event.target instanceof Node)) return;
       if (!triggerRef.current?.contains(event.target) && !menuRef.current?.contains(event.target)) closeMenu();
     };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      closeMenu(true);
-    };
     const handleFocusIn = (event: FocusEvent) => {
       if (!(event.target instanceof Node)) return;
       if (!triggerRef.current?.contains(event.target) && !menuRef.current?.contains(event.target)) closeMenu();
     };
     document.addEventListener("pointerdown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
     document.addEventListener("focusin", handleFocusIn);
     window.addEventListener("resize", updateMenuPosition);
     window.addEventListener("scroll", updateMenuPosition, true);
     return () => {
       window.cancelAnimationFrame(focusFrame);
       document.removeEventListener("pointerdown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
       document.removeEventListener("focusin", handleFocusIn);
       window.removeEventListener("resize", updateMenuPosition);
       window.removeEventListener("scroll", updateMenuPosition, true);
@@ -86,15 +80,26 @@ export function AssetDropdown<Value extends string>({
 
   function openMenu() {
     if (disabled) return;
-    setActiveIndex(selectedIndex);
+    setActiveIndex(Math.max(0, selectedIndex));
     updateMenuPosition();
     setOpen(true);
   }
-  function choose(next: Value) { onChange(next); closeMenu(true); }
+  function choose(index: number) {
+    const option = options[index];
+    if (option.disabled) return;
+    onChange(option.value);
+    closeMenu(true);
+  }
+  function handleEscape(event: ReactKeyboardEvent) {
+    if (!open || event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeMenu(true);
+  }
   function handleOptionKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>, index: number) {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
-      choose(options[index].value);
+      choose(index);
       return;
     }
     let nextIndex: number | null = null;
@@ -115,9 +120,11 @@ export function AssetDropdown<Value extends string>({
 
   return <>
     <button id={id} ref={triggerRef} className={className} type="button" disabled={disabled}
-      aria-label={`${label}: ${options[selectedIndex].label}`} aria-controls={listboxId} aria-expanded={open && !disabled} aria-haspopup="listbox"
+      aria-label={selectedLabel ? `${label}: ${selectedLabel}` : label}
+      aria-controls={listboxId} aria-expanded={open && !disabled} aria-haspopup="listbox"
       onClick={() => open ? closeMenu() : openMenu()}
       onKeyDown={(event) => {
+        handleEscape(event);
         if (event.key === "Tab" && open) { closeMenu(); return; }
         if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
         event.preventDefault(); openMenu();
@@ -125,10 +132,12 @@ export function AssetDropdown<Value extends string>({
       {selectedContent}<Icon name="chevron-down" size={14} />
     </button>
     {open && !disabled && menuStyle && createPortal(
-      <div ref={menuRef} className={`asset-select-menu ${menuClassName}`} id={listboxId} role="listbox" aria-label={label} style={menuStyle}>
+      <div ref={menuRef} className={`asset-select-menu ${menuClassName}`} id={listboxId} role="listbox" aria-label={label}
+        style={menuStyle} onKeyDown={handleEscape}>
         {options.map((option, index) => <button key={option.value} ref={(element) => { optionRefs.current[index] = element; }}
           className="asset-select-option" type="button" role="option" aria-label={option.label} aria-selected={option.value === value}
-          tabIndex={index === activeIndex ? 0 : -1} onClick={() => choose(option.value)} onKeyDown={(event) => handleOptionKeyDown(event, index)}>
+          aria-disabled={option.disabled || undefined}
+          tabIndex={index === activeIndex ? 0 : -1} onClick={() => choose(index)} onKeyDown={(event) => handleOptionKeyDown(event, index)}>
           {option.content}{option.value === value && <Icon name="check" size={15} />}
         </button>)}
       </div>, document.body,

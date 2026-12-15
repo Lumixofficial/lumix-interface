@@ -453,7 +453,9 @@ function SpotTrading({ networkId }: { networkId: SpotNetworkId }) {
         {shownQuote && <SpotAccordion open={routeExpanded} id="route-details"><div className="compact-route-details"><SpotRouteDetails quote={shownQuote} />
         </div></SpotAccordion>}
       </section>}
-      {status && <div className={`spot-status spot-status--${status.warning ? "warning" : "error"}`} role={status.warning ? "status" : "alert"} id={amountError || inputError ? "spot-amount-error" : undefined}><strong>{status.title}</strong><p>{status.body}</p></div>}
+      {status && <div className={`trade-inline-status spot-status spot-status--${status.warning ? "warning" : "error"}`}
+        data-tone={status.warning ? "warning" : "error"} role={status.warning ? "status" : "alert"}
+        id={amountError || inputError ? "spot-amount-error" : undefined}><strong>{status.title}</strong><p>{status.body}</p></div>}
       </div>}
       {uncertain && <div className="trade-alert trade-alert--warning" role="status"><div><strong>Awaiting verified confirmation</strong><p>{message}</p>{explorer && <a href={explorer} target="_blank" rel="noopener noreferrer">View {network.name} transaction</a>}</div></div>}
       <div className="spot-transaction-info">

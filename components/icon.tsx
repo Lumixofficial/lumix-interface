@@ -2,6 +2,8 @@ import type { SVGProps } from "react";
 
 export type IconName =
   | "activity"
+  | "alert-circle"
+  | "alert-triangle"
   | "arrow-down"
   | "bell"
   | "check"
@@ -30,6 +32,8 @@ type IconProps = SVGProps<SVGSVGElement> & { name: IconName; size?: number };
 
 const paths: Record<IconName, React.ReactNode> = {
   activity: <><path d="M4 18V10"/><path d="M10 18V6"/><path d="M16 18v-5"/><path d="M22 18H2"/></>,
+  "alert-circle": <><circle cx="12" cy="12" r="9"/><path d="M12 8v5m0 3h.01"/></>,
+  "alert-triangle": <><path d="M10.3 4.7a2 2 0 0 1 3.4 0l7.5 13A2 2 0 0 1 19.5 21h-15a2 2 0 0 1-1.7-3.3Z"/><path d="M12 9v4m0 4h.01"/></>,
   "arrow-down": <><path d="M12 4v15"/><path d="m6.5 13.5 5.5 5.5 5.5-5.5"/></>,
   bell: <><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></>,
   check: <path d="m5 12 4 4L19 6"/>,

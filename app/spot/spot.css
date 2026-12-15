@@ -1,7 +1,3 @@
-.spot-token-icon { display: inline-grid; width: 1.75rem; height: 1.75rem; flex: 0 0 auto; place-items: center; overflow: hidden; border-radius: 50%; background: var(--trade-bg-raised); color: var(--trade-text-secondary); font: 650 .625rem/1 var(--trade-font-data); }
-.spot-token-icon img { display: block; width: 87.5%; height: 87.5%; object-fit: contain; border-radius: 50%; }
-.spot-token-icon--native { background: transparent; color-scheme: light; }
-.spot-token-icon--native img { background: white; padding: 8%; }
 [data-spot-assets] .asset-picker-popular .spot-token-icon { width: 1.25rem; height: 1.25rem; }
 [data-spot-assets] .asset-picker-option .spot-token-icon { width: 2rem; height: 2rem; }
 [data-spot-assets] .asset-picker-dialog { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
@@ -30,11 +26,6 @@
 .spot-workspace .fee-detail-rows { padding-bottom: var(--trade-space-5); }
 .spot-workspace .fee-summary-toggle { display: flex; width: 100%; min-height: 44px; justify-content: space-between; gap: var(--trade-space-3); margin: 0; padding: 0; background: transparent; text-align: left; }
 .spot-workspace .fee-summary-toggle:focus-visible { outline: 2px solid var(--trade-accent-text); outline-offset: 2px; border-radius: var(--trade-radius-xs); }
-.spot-workspace .spot-status { margin: 0; padding: var(--trade-space-2) var(--trade-space-3); border: 1px solid var(--trade-negative-border); border-radius: var(--trade-radius-control); background: var(--trade-negative-tint); color: var(--trade-negative); font-size: var(--trade-type-caption-size); }
-.spot-workspace .spot-status strong { display: block; font-weight: 600; }
-.spot-workspace .spot-status p { margin: var(--trade-space-1) 0 0; color: inherit; line-height: 1.5; }
-.spot-workspace .spot-status--warning { border-color: var(--trade-warning-border); background: var(--trade-warning-tint); color: var(--trade-warning); }
-.spot-workspace .spot-status a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
 [data-spot-review] .spot-review-token .spot-token-icon { width: 2rem; height: 2rem; }
 [data-spot-review] .review-modal { width: min(100%, 36rem); max-width: 36rem; max-height: calc(100dvh - 2rem); }
 [data-spot-review] .review-modal-head h2 { font-size: var(--trade-type-h4-size); }

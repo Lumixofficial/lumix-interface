@@ -61,7 +61,9 @@ async function installSpotTestWallet(context, keypair, { signingNetwork = Networ
       if (['REQUEST_PUBLIC_KEY', 'REQUEST_ACCESS', 'REQUEST_USER_INFO'].includes(request.type)) response = { publicKey: address, address, isAllowed: true };
       else if (['REQUEST_ALLOWED_STATUS', 'SET_ALLOWED_STATUS'].includes(request.type)) response = { isAllowed: true };
       else if (request.type === 'REQUEST_CONNECTION_STATUS') response = { isConnected: true };
-      else if (request.type === 'REQUEST_NETWORK') response = { network: current === 'Test SDF Network ; September 2015' ? 'TESTNET' : 'PUBLIC', networkPassphrase: current };
+      else if (request.type === 'REQUEST_NETWORK') response = state.networkResponse ?? {
+        network: current === 'Test SDF Network ; September 2015' ? 'TESTNET' : 'PUBLIC', networkPassphrase: current,
+      };
       else if (request.type === 'REQUEST_NETWORK_DETAILS') response = { networkDetails: { network: 'TESTNET', networkPassphrase: current, networkUrl: 'https://horizon-testnet.stellar.org', sorobanRpcUrl: 'https://soroban-testnet.stellar.org' } };
       else if (['SUBMIT_BLOB', 'SUBMIT_TRANSACTION'].includes(request.type)) response = await approve(request);
       else response = { apiError: { code: -1, message: `Unsupported Testnet fixture request: ${request.type}` } };
